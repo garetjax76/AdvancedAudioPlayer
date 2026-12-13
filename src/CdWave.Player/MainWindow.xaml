@@ -271,7 +271,6 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <StackPanel Margin="12,10,12,6">
@@ -305,7 +304,7 @@
                 </Grid>
 
                 <!-- Riproduzione -->
-                <WrapPanel Grid.Row="2" Margin="12,4,12,2">
+                <WrapPanel Grid.Row="2" Margin="12,4,12,10">
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                         <!-- Precedente |◁, inizio ||◁, fine ▷||, successivo ▷|: stanghette e triangoli disegnati qui, tutti uguali -->
                         <Button Style="{StaticResource TransportButton}" ToolTip="Brano precedente (anche tasto multimediale)" Click="Previous_Click">
@@ -345,13 +344,11 @@
                                    Foreground="#AAAAAA" FontFamily="Consolas" Cursor="Hand" MouseLeftButtonDown="SpeedReset" />
                     </StackPanel>
                     <TextBlock x:Name="TimeText" FontFamily="Consolas" FontSize="16" VerticalAlignment="Center" Margin="14,0,0,4" />
+                    <!-- Avanzamento (decodifica, lettura CD, errori di lettura) e messaggi temporanei: compaiono solo quando servono -->
+                    <TextBlock x:Name="LoadText" Foreground="#7DEBA8" VerticalAlignment="Center" Margin="14,0,0,4" />
+                    <TextBlock x:Name="StatusText" Foreground="#AAAAAA" VerticalAlignment="Center" Margin="14,0,0,4"
+                               MaxWidth="560" TextTrimming="CharacterEllipsis" />
                 </WrapPanel>
-
-                <DockPanel Grid.Row="3" Margin="12,2,12,8">
-                    <TextBlock x:Name="LoadText" DockPanel.Dock="Right" Foreground="#7DEBA8" Margin="12,0,0,0" />
-                    <TextBlock x:Name="EditText" DockPanel.Dock="Right" Foreground="#A8E6BF" FontFamily="Consolas" Margin="12,0,0,0" />
-                    <TextBlock x:Name="StatusText" Foreground="#AAAAAA" TextTrimming="CharacterEllipsis" />
-                </DockPanel>
             </Grid>
         </Grid>
     </DockPanel>

@@ -24,10 +24,6 @@ namespace CdWave.Player;
 /// </summary>
 public partial class MainWindow : Window
 {
-    private const string Help =
-        "Spazio play/pausa · ←/→ 1 s · Ctrl+←/→ 10 ms · Ctrl+Shift+←/→ 1 campione · Ctrl+I dividi · Ctrl+J unisci · " +
-        "Ctrl+R A-B · H mano · < > velocità";
-
     private static readonly Brush AccentText = Frozen(new SolidColorBrush(Color.FromRgb(0x7D, 0xEB, 0xA8)));
     private static readonly Brush DimText = Frozen(new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA)));
 
@@ -98,7 +94,20 @@ public partial class MainWindow : Window
 
         timer.Tick += (_, _) => Tick();
         timer.Start();
-        StatusText.Text = Help;
+        // I messaggi accanto al tempo spariscono da soli dopo qualche secondo.
+        var statusClear = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        statusClear.Tick += (_, _) =>
+        {
+            statusClear.Stop();
+            StatusText.Text = "";
+        };
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
+            .AddValueChanged(StatusText, (_, _) =>
+            {
+                statusClear.Stop();
+                if (!string.IsNullOrEmpty(StatusText.Text))
+                    statusClear.Start();
+            });
 
         Loaded += (_, _) =>
         {
@@ -573,33 +582,6 @@ public partial class MainWindow : Window
             _ => cdMemory.TrimStart(' ', '·'),
         };
 
-        EditText.Text = BuildEditStatus(tl);
-    }
-
-    private string BuildEditStatus(EditTimeline? tl)
-    {
-        var parts = new List<string>();
-        if (tl is not null)
-        {
-            if (WaveView.HasSelection)
-            {
-                long s = WaveView.SelectionStart, e = WaveView.SelectionEnd;
-                parts.Add($"Sel {FormatFrames(s, tl.SampleRate)}–{FormatFrames(e, tl.SampleRate)} ({FormatSeconds(e - s, tl.SampleRate)})");
-            }
-            else
-            {
-                parts.Add($"Cursore {FormatFrames(WaveView.CursorFrame, tl.SampleRate)}");
-            }
-
-            if (tl.Layout.Clips.Length > 1)
-                parts.Add($"{tl.Layout.Clips.Length} clip");
-        }
-
-        if (clipboard is not null)
-            parts.Add($"Appunti {FormatSeconds(clipboard.FrameCount, clipboard.SampleRate)}");
-        if (tl is { IsModified: true })
-            parts.Add("● modificato");
-        return string.Join("  ·  ", parts);
     }
 
     // ================================================================ modifiche
