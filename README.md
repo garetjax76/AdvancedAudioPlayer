@@ -1,0 +1,134 @@
+# AAP - Advanced Audio Player
+
+Lettore ed editor audio per Windows: si sfogliano le cartelle, la forma d'onda compare subito e la
+riproduzione parte immediatamente. Legge anche i **CD audio** direttamente dall'unità (con CD-Text e rip in WAV).
+C# / .NET 10 / WPF, solo Windows.
+
+- Albero in stile Esplora risorse con i file audio, playlist (M3U8, ripetizione, ordinamento, tracce CD)
+- Forma d'onda con montaggio non distruttivo: dividi, unisci, sposta e accorcia le clip, taglia/copia/incolla, annulla/ripeti
+- Velocità 0.25x–2x senza cambiare intonazione, ripetizione A-B
+- Salvataggio in WAV, AIFF, FLAC, MP3, M4A (AAC), WMA
+- Integrazione con Windows: AutoPlay dei CD audio, "Apri con", istanza singola
+
+## Build ed esecuzione
+
+Richiede il [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+
+```bash
+dotnet build CdWavePlayer.slnx
+dotnet run --project src/CdWave.Player
+dotnet run --project tools/CdProbe -- E
+```
+
+## Struttura
+
+| Percorso | Cosa fa |
+|---|---|
+| `src/CdWave.Core/Cd/CdDrive.cs` | Apre `\\.\E:`, legge la TOC (`IOCTL_CDROM_READ_TOC`), il CD-Text (`IOCTL_CDROM_READ_TOC_EX`, formato 5) e i settori audio grezzi (`IOCTL_CDROM_RAW_READ`). |
+| `src/CdWave.Core/Cd/CdText.cs` | Decodifica i pacchetti CD-Text da 18 byte: titolo e artista del disco e di ogni traccia. |
+| `src/CdWave.Core/Cd/CdTrackCache.cs` | Legge in background tutta la traccia a blocchi da 27 settori, partendo dal punto di seek; si può sospendere e riprendere. |
+| `src/CdWave.Core/Audio/` | Sorgenti audio ad accesso casuale: file decodificato in background a blocchi da 4 MB (`DecodingAudioSource`), traccia CD (`CdAudioSource`), audio in memoria per gli appunti (`MemoryAudioSource`), silenzio. |
+| `src/CdWave.Core/Editing/` | Montaggio non distruttivo a clip: `Clip`, `TimelineLayout` (versione immutabile: dividi, unisci, sposta/accorcia le clip, sposta il punto di divisione, taglia/incolla), `EditTimeline` (annulla/ripeti), `TimelineWaveStream` (riproduzione con ripetizione A-B esatta al campione), `WavExporter`. |
+| `src/CdWave.Core/Playback/` | `TimeStretchSampleProvider`: velocità variabile con intonazione invariata (WSOLA). |
+| `src/CdWave.Core/Peaks/` | `PeakData`: min/max per blocco, riempibile in qualsiasi ordine mentre i dati arrivano. |
+| `src/CdWave.Player/Browser/` | Albero in stile Esplora risorse (Accesso rapido, Questo PC, CD) con i file audio e le tracce CD come foglie, barra degli indirizzi, menu del tasto destro, trascinamento, aggiornamento automatico. |
+| `src/CdWave.Player/Playlists/` | Playlist: aggiungi file/cartelle/CD, rimuovi, sposta, svuota, carica/salva M3U8 (tracce CD come `cdda://E:/3`), ripetizione nessuna/brano/playlist. |
+| `src/CdWave.Player/Shell/` | Shell di Windows: icone, nomi, tipi di file, durata, tag (titolo, artista, album, anno, traccia, genere), Accesso rapido, "Proprietà", impostazioni di Esplora. |
+| `src/CdWave.Player/CdLibrary.cs` | Lettori e tracce CD condivisi: una lettura alla volta, precaricamento delle tracce successive, limite di memoria (un quarto della RAM, tra 300 MB e 1,2 GB). |
+| `src/CdWave.Player/CdRipper.cs`, `RipWindow` | Rip del CD in WAV 44,1 kHz 16 bit, un file per traccia ("01 - Titolo.wav"). |
+| `src/CdWave.Player/` | `MainWindow` (menu, barra degli strumenti, albero e playlist a sinistra, brano a destra), `WaveformView`, `AudioPlayer` (WASAPI condiviso, segue il dispositivo predefinito di Windows), `AppSettings`. |
+| `src/CdWave.Player/AudioSaver.cs` | Salvataggio in WAV, AIFF, FLAC, MP3, M4A/AAC, WMA (gli ultimi con i codificatori di Windows). `FlacInfo` legge la durata esatta dei FLAC. |
+| `src/CdWave.Player/Assets/aap.ico` | Icona (orso polare con cuffie verdi, senza sfondo), generata da `tools/IconGen`. |
+| `tools/CdProbe/` | Prova da riga di comando: stampa la TOC e misura la velocità di lettura. |
+| `tools/IconGen/` | Disegna l'icona e crea il `.ico`: `dotnet run --project tools/IconGen -- src/CdWave.Player/Assets/aap.ico anteprima.png` |
+## Come funziona il montaggio
+
+Il brano non viene mai modificato: è una sequenza di **clip** (come in Audacity), ognuna
+fatta di segmenti che puntano all'audio originale (file decodificato o traccia CD).
+Tra una clip e l'altra può esserci silenzio. Ogni modifica crea una nuova versione;
+annulla/ripeti tornano a quella precedente. Per questo si può montare una traccia CD
+mentre è ancora in lettura. Solo copia/taglia (che mettono audio vero negli appunti) e
+l'esportazione aspettano che la zona interessata sia stata letta.
+
+- **Dividi** (Ctrl+I): spezza la clip al cursore (mentre suona: nel punto che si sente), o ai due bordi della selezione.
+- **Sposta il punto di divisione**: trascina il triangolo rosa in alto. Una clip si allunga e l'altra si accorcia, l'audio non si sposta.
+- **Sposta una clip**: trascina la sua barra in alto. Non si sovrappone mai alle altre: se nel punto
+  scelto non c'è posto va nello spazio libero più vicino (anche scavalcando un'altra clip).
+- **Accorcia / allarga**: trascina un bordo della clip. Verso l'interno nasconde audio; verso l'esterno
+  lo recupera (anche quello "dall'altra parte" di una divisione), fino alla clip vicina o ai limiti del file.
+- Taglia, elimina e incolla fanno scorrere ciò che segue (come prima); incollando dentro una clip
+  l'audio entra nella clip, incollando nel silenzio diventa una clip nuova.
+
+Gli appunti sono interni al programma e sopravvivono al cambio di brano: si può copiare da
+una traccia CD e incollare in un'altra, o in un file con lo stesso formato (frequenza e canali).
+
+
+## Tasti e comandi
+
+| Azione | Comando |
+|---|---|
+| Albero | ↑/↓ suona subito i file audio · Invio/doppio click suona · Backspace o Alt+↑ cartella superiore · F5 aggiorna · Ctrl+L barra degli indirizzi · tasto destro: riproduci, aggiungi alla playlist (anche cartelle intere, con o senza sottocartelle, o tutte le tracce del CD), rippa CD, Esplora risorse, copia percorso, proprietà |
+| Playlist | pulsanti nella colonna a destra dell'elenco: ▷ riproduci tutto dall'inizio · aggiungi file, cartella (finestra con l'albero e l'anteprima dei file audio, spunta, durate, opzione sottocartelle), CD · rimuovi · su/giù · svuota · carica/salva M3U8 · Rippa CD · ripeti (nessuna → brano → playlist) · trascina da albero o Esplora per aggiungere, dentro l'elenco per riordinare · Canc rimuove · Alt+↑/↓ sposta · alla fine di un brano parte il successivo · colonne Titolo, Durata, Ultima modifica: un click sull'intestazione riordina la playlist, un secondo click inverte (per la data il primo click mette prima i più recenti; le tracce CD vanno in fondo) |
+| Trasporto | Spazio play/pausa (la pausa non sposta il cursore) · ⏮ brano precedente · |◁ con due stanghette: torna all'inizio e suona (Home) · ▶ ⏸ · ⏹ ferma e torna all'inizio · ▷| con due stanghette: vai alla fine (Fine) · ⏭ successivo · tasti multimediali |
+| A-B | pulsante A-B o Ctrl+R: ripete la selezione · Shift+Spazio = A-B e play |
+| Velocità | slider 0.25x–2x a passi di 0.05, intonazione invariata · `<` / `>` ±0.05 · click sul valore = 1x |
+| Volume | slider e muto · Ctrl+↑/↓ ±5% · Ctrl+M muto |
+| Spostare la barra | ←/→ 1 s · Ctrl+←/→ 10 ms · Ctrl+Shift+←/→ 1 campione |
+| Cursore | linea ambra con triangolino in basso; si sposta solo con il click sulla forma d'onda (un click dentro la selezione la mantiene) · la barra di riproduzione è azzurra con triangolino in alto |
+| Selezione | trascina · Shift+click estende · click sulla barra di una clip = seleziona la clip · Ctrl+A tutto · Esc toglie · trascinando dentro la selezione si sposta la selezione (l'audio resta dov'è) |
+| Dividi / unisci | Ctrl+I divide al cursore, o mentre suona nel punto esatto che si sente, o ai bordi della selezione · Ctrl+J unisce · **trascina il triangolo rosa per spostare il punto di divisione** |
+| Clip | trascina la barra in alto = sposta · trascina un bordo = accorcia/allarga |
+| Modifica | pulsante "Modifica ▾" o menu Modifica: taglia (Ctrl+X), copia (Ctrl+C), incolla (Ctrl+V), elimina (Canc) · annulla/ripeti Ctrl+Z / Ctrl+Y |
+| Zoom | + (Ctrl+1) · − (Ctrl+3) · Selezione (Ctrl+E) · Tutto (Ctrl+0) · Ctrl+rotellina · rotellina scorre · lo zoom resta centrato sulla barra di riproduzione |
+| Blocca sulla selezione | pulsantino 📌 accanto a "Selezione": la vista resta sulla selezione anche mentre la barra si muove, e lo zoom agisce sulla selezione |
+| Mano | pulsante "Mano" o H: trascinando si scorre la vista senza toccare cursore e selezione |
+| Vista | "Canali separati" (di default una forma d'onda sola) |
+| Salva | Ctrl+S / Ctrl+Shift+S · WAV 16/24/32 float, AIFF 16/24, FLAC 16/24, MP3 320, M4A (AAC) 192, WMA 192 |
+| Rip | menu Strumenti, pulsante "Rippa CD" o tasto destro sul CD: sceglie la cartella e salva tutte le tracce in WAV |
+
+Nell'intestazione del brano compaiono titolo, artista, album, numero di traccia e genere: dal CD-Text per i CD, dai tag
+per i file (MP3, FLAC, M4A, WMA…).
+
+## Limiti di memoria
+
+I file vengono decodificati in memoria (4 byte per campione): il limite è metà della RAM disponibile, almeno
+200 milioni di campioni (circa 38 minuti di stereo 44,1 kHz). Su un PC con 16 GB sono circa 6 ore e mezza.
+Le tracce CD in memoria occupano al massimo un quarto della RAM (tra 300 MB e 1,2 GB); quelle meno recenti vengono liberate.
+## Aprire il programma con i CD e i file audio
+
+1. Pubblica il programma in una cartella stabile (la registrazione memorizza il percorso dell'eseguibile,
+   e `bin\Debug` cambia a ogni compilazione):
+   ```bash
+   dotnet publish src/CdWave.Player -c Release -o "C:\Users\<utente>\AppData\Local\Programs\AAP"
+   ```
+2. Avvia `AAP.exe` da quella cartella → **Integrazione con Windows…** → **Registra AAP**.
+   Scrive solo in `HKCU` (nessun diritto di amministratore); "Rimuovi registrazione" la toglie.
+3. Windows fa scegliere i predefiniti all'utente:
+   - **Impostazioni → Dispositivi → AutoPlay → CD audio** → "Riproduci CD audio (AAP - Advanced Audio Player)":
+     inserendo un CD il programma si apre e suona la prima traccia;
+   - **Impostazioni → App → App predefinite → Scegli le app predefinite per tipo di file** (.wav, .mp3, .flac…),
+     oppure tasto destro su un file → Apri con → Scegli un'altra app → AAP - Advanced Audio Player → "Usa sempre questa app".
+
+Il programma gira in **istanza singola**: con la finestra già aperta, un CD inserito o un doppio click su un file
+vengono aperti nella finestra esistente.
+
+
+## Prossimi passi
+
+- Cache dei picchi su disco e limite LRU anche per i file.
+- Titoli da MusicBrainz (disc ID) per i CD senza CD-Text.
+- Rilettura settore per settore dei blocchi con errori; correzione dell'offset di lettura del drive (rip "accurato").
+- Formati extra (OGG/Opus) con un decoder dedicato.
+- Micro-dissolvenze (2–5 ms) ai punti di taglio, oppure aggancio allo zero-crossing, per evitare i click.
+- Zoom più profondo e disegno dei singoli campioni.
+- Resampling / conversione mono↔stereo per incollare tra formati diversi.
+- Appunti di Windows (WAV) per scambiare audio con altri programmi.
+- Marker, salvataggio della sola selezione, scelta del bitrate per MP3/AAC/WMA.
+- Aggancio dei bordi tra clip durante il trascinamento.
+
+## Licenza
+
+Copyright © 2026 Jax. Tutti i diritti riservati.
+Il codice è pubblicato per essere consultato; non è concesso alcun permesso di copia, modifica o ridistribuzione.
+
+Usa [NAudio](https://github.com/naudio/NAudio) (licenza MIT), scaricato da NuGet durante la compilazione.

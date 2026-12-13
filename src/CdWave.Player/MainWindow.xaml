@@ -1,0 +1,346 @@
+﻿<Window x:Class="CdWave.Player.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:CdWave.Player"
+        xmlns:browser="clr-namespace:CdWave.Player.Browser"
+        xmlns:playlists="clr-namespace:CdWave.Player.Playlists"
+        Title="AAP - Advanced Audio Player" Width="1440" Height="860" WindowStartupLocation="CenterScreen"
+        Icon="Assets/aap.ico"
+        Background="#1E1E1E" Foreground="#DDDDDD"
+        AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop"
+        PreviewKeyDown="Window_PreviewKeyDown" PreviewTextInput="Window_PreviewTextInput">
+    <Window.Resources>
+        <!-- Voci dei sottomenu: testo scuro (i menu a tendina di Windows hanno lo sfondo chiaro) -->
+        <Style TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#1E1E1E" />
+        </Style>
+        <Style x:Key="TopMenuItem" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#DDDDDD" />
+            <Setter Property="Padding" Value="8,3" />
+        </Style>
+        <Style x:Key="Glyph" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+
+        <ControlTemplate x:Key="DarkButtonTemplate" TargetType="ButtonBase">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="3">
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Bd" Property="Background" Value="#3E3E42" />
+                    <Setter TargetName="Bd" Property="BorderBrush" Value="#5A5A5E" />
+                </Trigger>
+                <Trigger Property="ToggleButton.IsChecked" Value="True">
+                    <Setter TargetName="Bd" Property="Background" Value="#1E6B45" />
+                    <Setter TargetName="Bd" Property="BorderBrush" Value="#2ECC71" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter TargetName="Bd" Property="Background" Value="#145A36" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.4" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+        <Style x:Key="ToolButton" TargetType="ButtonBase">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="Background" Value="#333333" />
+            <Setter Property="Foreground" Value="#DDDDDD" />
+            <Setter Property="BorderBrush" Value="#444444" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Template" Value="{StaticResource DarkButtonTemplate}" />
+        </Style>
+        <!-- Icone di trasporto vettoriali: stanghette agganciate ai pixel (UseLayoutRounding), così sono tutte identiche -->
+        <Style x:Key="IconRow" TargetType="StackPanel">
+            <Setter Property="Orientation" Value="Horizontal" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="IconBar" TargetType="Rectangle">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Height" Value="12" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ButtonBase}}" />
+        </Style>
+        <Style x:Key="IconTriangleLeft" TargetType="Path">
+            <Setter Property="Data" Value="M 7.5,0.5 L 0.5,6 L 7.5,11.5 Z" />
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="12" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ButtonBase}}" />
+            <Setter Property="StrokeThickness" Value="1" />
+            <Setter Property="StrokeLineJoin" Value="Miter" />
+        </Style>
+        <Style x:Key="IconTriangleRight" TargetType="Path" BasedOn="{StaticResource IconTriangleLeft}">
+            <Setter Property="Data" Value="M 0.5,0.5 L 7.5,6 L 0.5,11.5 Z" />
+        </Style>
+        <Style x:Key="TagIcon" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Foreground" Value="#7DEBA8" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,1,6,0" />
+        </Style>
+        <Style x:Key="TransportButton" TargetType="ButtonBase" BasedOn="{StaticResource ToolButton}">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <!-- ============================================================ menu -->
+        <Menu DockPanel.Dock="Top" Background="#2D2D30" Padding="4,1">
+            <MenuItem Header="_File" Style="{StaticResource TopMenuItem}">
+                <MenuItem Header="_Apri file…" InputGestureText="Ctrl+O" Click="OpenFile_Click" />
+                <MenuItem Header="_Salva" InputGestureText="Ctrl+S" Click="Save_Click" />
+                <MenuItem Header="Salva con _nome…" InputGestureText="Ctrl+Shift+S" Click="SaveAs_Click" />
+                <Separator />
+                <MenuItem Header="_Rippa CD in WAV…" Click="RipCd_Click" />
+                <Separator />
+                <MenuItem Header="_Esci" InputGestureText="Alt+F4" Click="Exit_Click" />
+            </MenuItem>
+            <MenuItem Header="_Modifica" Style="{StaticResource TopMenuItem}" SubmenuOpened="EditMenu_SubmenuOpened">
+                <MenuItem x:Name="MenuUndo" Header="_Annulla" InputGestureText="Ctrl+Z" Click="Undo_Click" />
+                <MenuItem x:Name="MenuRedo" Header="_Ripeti" InputGestureText="Ctrl+Y" Click="Redo_Click" />
+                <Separator />
+                <MenuItem x:Name="MenuCut" Header="_Taglia" InputGestureText="Ctrl+X" Click="Cut_Click" />
+                <MenuItem x:Name="MenuCopy" Header="_Copia" InputGestureText="Ctrl+C" Click="Copy_Click" />
+                <MenuItem x:Name="MenuPaste" Header="_Incolla" InputGestureText="Ctrl+V" Click="Paste_Click" />
+                <MenuItem x:Name="MenuDelete" Header="_Elimina" InputGestureText="Canc" Click="Delete_Click" />
+                <Separator />
+                <MenuItem Header="_Dividi" InputGestureText="Ctrl+I" Click="Split_Click" />
+                <MenuItem Header="_Unisci" InputGestureText="Ctrl+J" Click="Join_Click" />
+                <Separator />
+                <MenuItem Header="_Seleziona tutto" InputGestureText="Ctrl+A" Click="SelectAll_Click" />
+            </MenuItem>
+            <MenuItem Header="_Visualizza" Style="{StaticResource TopMenuItem}" SubmenuOpened="ViewMenu_SubmenuOpened">
+                <MenuItem Header="Zoom _avanti" InputGestureText="Ctrl+1" Click="ZoomIn_Click" />
+                <MenuItem Header="Zoom _indietro" InputGestureText="Ctrl+3" Click="ZoomOut_Click" />
+                <MenuItem Header="Zoom sulla _selezione" InputGestureText="Ctrl+E" Click="ZoomSelection_Click" />
+                <MenuItem Header="Mostra _tutto" InputGestureText="Ctrl+0" Click="Fit_Click" />
+                <Separator />
+                <MenuItem x:Name="MenuLock" Header="_Blocca la vista sulla selezione" IsCheckable="True" Click="MenuLock_Click" />
+                <MenuItem x:Name="MenuHand" Header="Strumento _mano" InputGestureText="H" IsCheckable="True" Click="MenuHand_Click" />
+                <MenuItem x:Name="MenuChannels" Header="_Canali separati" IsCheckable="True" Click="MenuChannels_Click" />
+            </MenuItem>
+            <MenuItem Header="_Riproduzione" Style="{StaticResource TopMenuItem}" SubmenuOpened="PlayMenu_SubmenuOpened">
+                <MenuItem Header="_Play / Pausa" InputGestureText="Spazio" Click="PlayPause_Click" />
+                <MenuItem Header="_Stop" Click="Stop_Click" />
+                <MenuItem Header="Brano _precedente" Click="Previous_Click" />
+                <MenuItem Header="Brano _successivo" Click="Next_Click" />
+                <Separator />
+                <MenuItem x:Name="MenuAb" Header="Ripeti _A-B (la selezione)" InputGestureText="Ctrl+R" IsCheckable="True" Click="MenuAb_Click" />
+                <Separator />
+                <MenuItem Header="Velocità _normale (1x)" Click="SpeedNormal_Click" />
+                <MenuItem Header="Più _veloce (+0.05)" InputGestureText="&gt;" Click="SpeedUp_Click" />
+                <MenuItem Header="Più _lenta (−0.05)" InputGestureText="&lt;" Click="SpeedDown_Click" />
+                <Separator />
+                <MenuItem x:Name="MenuMute" Header="_Muto" InputGestureText="Ctrl+M" IsCheckable="True" Click="MenuMute_Click" />
+            </MenuItem>
+            <MenuItem Header="_Playlist" Style="{StaticResource TopMenuItem}" SubmenuOpened="PlaylistMenu_SubmenuOpened">
+                <MenuItem Header="_Riproduci tutto" Click="PlaylistPlayAll_Click" />
+                <Separator />
+                <MenuItem Header="Aggiungi _file…" Click="PlaylistAddFiles_Click" />
+                <MenuItem Header="Aggiungi _cartella…" Click="PlaylistAddFolder_Click" />
+                <MenuItem Header="Aggiungi le tracce del _CD" Click="PlaylistAddCd_Click" />
+                <Separator />
+                <MenuItem Header="_Carica…" Click="PlaylistLoad_Click" />
+                <MenuItem Header="_Salva…" Click="PlaylistSave_Click" />
+                <MenuItem Header="S_vuota" Click="PlaylistClear_Click" />
+                <Separator />
+                <MenuItem x:Name="MenuRepeatOff" Header="Ripeti: _nessuno" IsCheckable="True" Click="RepeatOff_Click" />
+                <MenuItem x:Name="MenuRepeatOne" Header="Ripeti: _brano" IsCheckable="True" Click="RepeatOne_Click" />
+                <MenuItem x:Name="MenuRepeatAll" Header="Ripeti: _playlist" IsCheckable="True" Click="RepeatAll_Click" />
+            </MenuItem>
+            <MenuItem Header="_Strumenti" Style="{StaticResource TopMenuItem}">
+                <MenuItem Header="_Integrazione con Windows…" Click="WindowsIntegration_Click" />
+            </MenuItem>
+            <MenuItem Header="_?" Style="{StaticResource TopMenuItem}">
+                <MenuItem Header="_Informazioni su AAP" Click="About_Click" />
+            </MenuItem>
+        </Menu>
+
+        <!-- ============================================================ barra degli strumenti -->
+        <Border DockPanel.Dock="Top" Background="#252526" BorderBrush="#3F3F46" BorderThickness="0,0,0,1" Padding="8,5">
+            <WrapPanel>
+                <Button Style="{StaticResource ToolButton}" Click="Save_Click"
+                        ToolTip="Salva (Ctrl+S): la prima volta chiede nome e formato, poi riscrive lo stesso file">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE74E;" Margin="0,0,6,0" />
+                        <TextBlock Text="Salva" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource ToolButton}" Content="Salva con nome…" Click="SaveAs_Click" Margin="0,0,14,0"
+                        ToolTip="Ctrl+Shift+S: WAV, AIFF, FLAC, MP3, M4A (AAC), WMA" />
+
+                <Button x:Name="EditButton" Style="{StaticResource ToolButton}" Click="EditButton_Click"
+                        ToolTip="Taglia, copia, incolla, elimina">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE70F;" Margin="0,0,6,0" />
+                        <TextBlock Text="Modifica" />
+                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE70D;" FontSize="9" Margin="6,2,0,0" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource ToolButton}" Content="Dividi" Click="Split_Click"
+                        ToolTip="Ctrl+I: divide nel punto che sta suonando (o ai bordi della selezione).&#x0a;Poi: trascina la barra in alto di una clip per spostarla, i suoi bordi per accorciarla o allargarla." />
+                <Button Style="{StaticResource ToolButton}" Content="Unisci" Click="Join_Click" Margin="0,0,14,0"
+                        ToolTip="Ctrl+J: unisce le clip toccate dalla selezione (senza selezione: tutte); gli spazi diventano silenzio" />
+
+                <Button Style="{StaticResource ToolButton}" ToolTip="Annulla (Ctrl+Z)" Click="Undo_Click">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE7A7;" />
+                </Button>
+                <Button Style="{StaticResource ToolButton}" ToolTip="Ripeti (Ctrl+Y)" Click="Redo_Click" Margin="0,0,14,0">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE7A6;" />
+                </Button>
+
+                <TextBlock Text="Zoom" Foreground="#999999" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <Button Style="{StaticResource ToolButton}" ToolTip="Zoom avanti sulla barra di riproduzione (Ctrl+1, o Ctrl+rotellina)" Click="ZoomIn_Click">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE8A3;" />
+                </Button>
+                <Button Style="{StaticResource ToolButton}" ToolTip="Zoom indietro (Ctrl+3)" Click="ZoomOut_Click">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE71F;" />
+                </Button>
+                <Button Style="{StaticResource ToolButton}" Content="Selezione" ToolTip="La selezione riempie la vista (Ctrl+E)"
+                        Click="ZoomSelection_Click" Margin="0,0,1,0" />
+                <ToggleButton x:Name="LockButton" Style="{StaticResource ToolButton}" Padding="6,3" Click="LockButton_Click"
+                              ToolTip="Blocca la vista sulla selezione: non segue la riproduzione e lo zoom si centra sulla selezione">
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE718;" FontSize="12" />
+                </ToggleButton>
+                <Button Style="{StaticResource ToolButton}" Content="Tutto" ToolTip="Mostra tutto il brano (Ctrl+0)" Click="Fit_Click"
+                        Margin="0,0,14,0" />
+
+                <ToggleButton x:Name="HandButton" Style="{StaticResource ToolButton}" Click="HandButton_Click"
+                              ToolTip="Mano (H): trascina per spostarti nella forma d'onda senza toccare cursore e selezione">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="✋" FontFamily="Segoe UI Emoji" Margin="0,0,5,0" />
+                        <TextBlock Text="Mano" />
+                    </StackPanel>
+                </ToggleButton>
+                <ToggleButton x:Name="ChannelsButton" Style="{StaticResource ToolButton}" Content="Canali separati" Click="ChannelsButton_Click"
+                              ToolTip="Un riquadro per canale (sinistro/destro) invece di una forma d'onda sola" />
+            </WrapPanel>
+        </Border>
+
+        <!-- ============================================================ contenuto -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="BrowserColumn" Width="580" MinWidth="260" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="*" MinWidth="420" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Sinistra: albero sopra, playlist sotto -->
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="BrowserRow" Height="*" MinHeight="140" />
+                    <RowDefinition Height="5" />
+                    <RowDefinition x:Name="PlaylistRow" Height="*" MinHeight="220" />
+                </Grid.RowDefinitions>
+                <browser:BrowserView x:Name="Browser" />
+                <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" Background="#2D2D30" ResizeDirection="Rows" Focusable="False" />
+                <playlists:PlaylistView x:Name="Playlist" Grid.Row="2" />
+            </Grid>
+
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="#2D2D30"
+                          ResizeBehavior="PreviousAndNext" Focusable="False" />
+
+            <!-- Destra: brano aperto -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Margin="12,10,12,6">
+                    <TextBlock x:Name="TitleText" Text="Nessun brano" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <WrapPanel x:Name="TagsPanel" Margin="0,4,0,0" Visibility="Collapsed">
+                        <StackPanel x:Name="ArtistTag" Orientation="Horizontal" Margin="0,0,16,0">
+                            <TextBlock Text="&#xE720;" Style="{StaticResource TagIcon}" ToolTip="Artista" />
+                            <TextBlock x:Name="ArtistText" Foreground="#CCCCCC" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel x:Name="AlbumTag" Orientation="Horizontal" Margin="0,0,16,0">
+                            <TextBlock Text="&#xE93C;" Style="{StaticResource TagIcon}" ToolTip="Album" />
+                            <TextBlock x:Name="AlbumText" Foreground="#CCCCCC" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel x:Name="TrackTag" Orientation="Horizontal" Margin="0,0,16,0">
+                            <TextBlock Text="#" Foreground="#7DEBA8" FontWeight="SemiBold" Margin="0,0,6,0" VerticalAlignment="Center" ToolTip="Traccia" />
+                            <TextBlock x:Name="TrackText" Foreground="#CCCCCC" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel x:Name="GenreTag" Orientation="Horizontal">
+                            <TextBlock Text="&#xE8D6;" Style="{StaticResource TagIcon}" ToolTip="Genere" />
+                            <TextBlock x:Name="GenreText" Foreground="#CCCCCC" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </WrapPanel>
+                    <TextBlock x:Name="InfoText" Foreground="#888888" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+                </StackPanel>
+
+                <Grid Grid.Row="1" Margin="12,6,12,4">
+                    <local:WaveformView x:Name="WaveView" />
+                    <TextBlock x:Name="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="#666666" FontSize="14" IsHitTestVisible="False" TextAlignment="Center"
+                               Text="Seleziona un file audio o una traccia CD nell'albero o nella playlist,&#x0a;oppure trascina qui un file da Esplora risorse." />
+                </Grid>
+
+                <!-- Riproduzione -->
+                <WrapPanel Grid.Row="2" Margin="12,4,12,2">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <!-- Precedente |◁, inizio ||◁, fine ▷||, successivo ▷|: stanghette e triangoli disegnati qui, tutti uguali -->
+                        <Button Style="{StaticResource TransportButton}" ToolTip="Brano precedente (anche tasto multimediale)" Click="Previous_Click">
+                            <StackPanel Style="{StaticResource IconRow}"><Rectangle Style="{StaticResource IconBar}" /><Path Style="{StaticResource IconTriangleLeft}" /></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource TransportButton}" ToolTip="Torna all'inizio e riproduci (Home)" Click="ToStart_Click">
+                            <StackPanel Style="{StaticResource IconRow}"><Rectangle Style="{StaticResource IconBar}" /><Rectangle Style="{StaticResource IconBar}" /><Path Style="{StaticResource IconTriangleLeft}" /></StackPanel>
+                        </Button>
+                        <Button x:Name="PlayButton" Style="{StaticResource TransportButton}" Content="&#xE768;" ToolTip="Play (Spazio)" Click="Play_Click" />
+                        <Button x:Name="PauseButton" Style="{StaticResource TransportButton}" Content="&#xE769;" ToolTip="Pausa (Spazio)" Click="Pause_Click" />
+                        <Button Style="{StaticResource TransportButton}" Content="&#xE71A;" ToolTip="Stop: ferma e torna all'inizio del brano (il cursore resta dov'è)" Click="Stop_Click" />
+                        <Button Style="{StaticResource TransportButton}" ToolTip="Vai alla fine del brano (Fine)" Click="ToEnd_Click">
+                            <StackPanel Style="{StaticResource IconRow}"><Path Style="{StaticResource IconTriangleRight}" /><Rectangle Style="{StaticResource IconBar}" /><Rectangle Style="{StaticResource IconBar}" /></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource TransportButton}" ToolTip="Brano successivo (anche tasto multimediale)" Click="Next_Click">
+                            <StackPanel Style="{StaticResource IconRow}"><Path Style="{StaticResource IconTriangleRight}" /><Rectangle Style="{StaticResource IconBar}" /></StackPanel>
+                        </Button>
+                        <ToggleButton x:Name="AbButton" Style="{StaticResource TransportButton}" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                                      Width="46" Content="A-B" Margin="8,0,4,0" Click="AbButton_Click"
+                                      ToolTip="A-B: ripete la selezione attuale (Ctrl+R) · Shift+Spazio = riproduci in A-B" />
+                        <Button x:Name="MuteButton" Style="{StaticResource TransportButton}" Content="&#xE767;" Margin="8,0,4,0"
+                                ToolTip="Muto (Ctrl+M)" Click="Mute_Click" />
+                        <Slider x:Name="VolumeSlider" Width="100" Minimum="0" Maximum="100" VerticalAlignment="Center"
+                                Focusable="False" IsMoveToPointEnabled="True" SmallChange="5" LargeChange="10"
+                                ToolTip="Volume (Ctrl+↑ / Ctrl+↓)" ValueChanged="VolumeSlider_ValueChanged" />
+                        <TextBlock x:Name="VolumeText" VerticalAlignment="Center" Margin="6,0,0,0" Width="36" Foreground="#AAAAAA" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="10,0,0,4" VerticalAlignment="Center"
+                                ToolTip="Velocità di riproduzione (l'intonazione non cambia) · tasti &lt; e &gt; ±0.05 · click sul valore = 1x">
+                        <TextBlock Text="&#xEC4A;" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="#AAAAAA"
+                                   VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <Slider x:Name="SpeedSlider" Width="120" Minimum="0.25" Maximum="2" Value="1"
+                                TickFrequency="0.05" IsSnapToTickEnabled="True" SmallChange="0.05" LargeChange="0.25"
+                                Focusable="False" IsMoveToPointEnabled="True" VerticalAlignment="Center"
+                                ValueChanged="SpeedSlider_ValueChanged" MouseDoubleClick="SpeedReset" />
+                        <TextBlock x:Name="SpeedText" Text="1.00x" Width="44" Margin="6,0,0,0" VerticalAlignment="Center"
+                                   Foreground="#AAAAAA" FontFamily="Consolas" Cursor="Hand" MouseLeftButtonDown="SpeedReset" />
+                    </StackPanel>
+                    <TextBlock x:Name="TimeText" FontFamily="Consolas" FontSize="16" VerticalAlignment="Center" Margin="14,0,0,4" />
+                </WrapPanel>
+
+                <DockPanel Grid.Row="3" Margin="12,2,12,8">
+                    <TextBlock x:Name="LoadText" DockPanel.Dock="Right" Foreground="#7DEBA8" Margin="12,0,0,0" />
+                    <TextBlock x:Name="EditText" DockPanel.Dock="Right" Foreground="#A8E6BF" FontFamily="Consolas" Margin="12,0,0,0" />
+                    <TextBlock x:Name="StatusText" Foreground="#AAAAAA" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>

@@ -1,0 +1,15 @@
+﻿# Compilazione
+bin/
+obj/
+publish/
+*.user
+*.suo
+
+# Editor
+.vs/
+.vscode/
+.idea/
+
+# Sistema
+Thumbs.db
+desktop.ini

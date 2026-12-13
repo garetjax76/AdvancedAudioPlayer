@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>AAP</AssemblyName>
+    <Product>AAP - Advanced Audio Player</Product>
+    <AssemblyTitle>AAP - Advanced Audio Player</AssemblyTitle>
+    <!-- Orso polare con le cuffie verdi: si rigenera con tools/IconGen -->
+    <ApplicationIcon>Assets\aap.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\aap.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <ProjectReference Include="..\CdWave.Core\CdWave.Core.csproj" />
+  </ItemGroup>
+
+</Project>

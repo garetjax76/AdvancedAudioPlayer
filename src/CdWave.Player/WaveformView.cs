@@ -1,0 +1,836 @@
+﻿using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using CdWave.Core.Editing;
+
+namespace CdWave.Player;
+
+/// <summary>
+/// Forma d'onda a clip, in stile Audacity.
+/// <list type="bullet">
+/// <item>Click: cursore + seek (dentro la selezione la selezione resta). Trascinamento: nuova selezione (Shift+click la estende).</item>
+/// <item>Trascinamento dentro la selezione: sposta la selezione (non l'audio).</item>
+/// <item>Barra in alto di una clip: trascina = sposta la clip (senza sovrapporla); click = seleziona la clip.</item>
+/// <item>Bordi di una clip: trascina = accorcia o riallarga (recuperando l'audio nascosto).</item>
+/// <item>Strumento mano: trascinando si sposta solo la vista. Ctrl+rotellina: zoom; rotellina: scorre.</item>
+/// <item>Vista bloccata sulla selezione: non segue la riproduzione e lo zoom si centra sulla selezione.</item>
+/// </list>
+/// Durante i trascinamenti delle clip mostra un'anteprima; la modifica vera la applica chi gestisce
+/// <see cref="ClipEditRequested"/>. Tutte le posizioni sono in frame del brano montato.
+/// </summary>
+public sealed class WaveformView : FrameworkElement
+{
+    private const double DragThreshold = 3;
+    private const double HeaderHeight = 15;
+
+    /// <summary>Fascia in cima, sopra la barra delle clip: ci stanno i triangoli dei punti di divisione.</summary>
+    private const double MarkerStrip = 11;
+
+    /// <summary>Fine della barra delle clip (sotto c'è la forma d'onda).</summary>
+    private const double HeaderBottom = MarkerStrip + HeaderHeight;
+    private const double CornerRadius = 12;
+    private const double EdgeGrip = 5;
+    private const long MinViewLength = 2048;
+
+    /// <summary>Trasparente: si vede il colore del pannello; serve solo perché i click arrivino anche dove non c'è niente.</summary>
+    private static readonly Brush BackgroundBrush = Brushes.Transparent;
+    private static readonly Brush ClipBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x1C, 0x26, 0x21)));
+    private static readonly Pen ClipPen = Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromRgb(0x3F, 0x5F, 0x4C))), 1));
+    private static readonly Brush HeaderBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x24, 0x53, 0x3A)));
+    private static readonly Brush HeaderAltBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x2F, 0x4A, 0x3B)));
+    private static readonly Brush HeaderActiveBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x2E, 0x7D, 0x52)));
+    private static readonly Brush LabelBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xE8, 0xF5, 0xEC)));
+    private static readonly Brush SplitBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0x5C, 0x7A)));
+    private static readonly Pen SplitPen = Frozen(new Pen(SplitBrush, 2) { DashStyle = Frozen(new DashStyle([3, 2.5], 0)) });
+    private static readonly Typeface LabelFont = new("Segoe UI");
+    private static readonly Brush WaveBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xE6, 0xEA, 0xEE)));
+    private static readonly Brush PlayedBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x2E, 0xCC, 0x71)));
+    private static readonly Brush SelectionBrush = Frozen(new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)));
+    private static readonly Brush LoopSelectionBrush = Frozen(new SolidColorBrush(Color.FromArgb(0x50, 0x2E, 0xCC, 0x71)));
+    private static readonly Pen SelectionEdgePen = Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF))), 1));
+    private static readonly Brush CursorBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0xC4, 0x2E))); // ambra
+    private static readonly Brush PlayheadBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x38, 0xC8, 0xFF))); // azzurro
+
+    private EditTimeline? timeline;
+    private bool separateChannels;
+    private bool loopEnabled;
+    private bool handTool;
+    private bool lockToSelection;
+    private long viewStart;
+    private long viewLength = 1;
+    private bool fit = true;
+    private long playFrame;
+    private long cursorFrame;
+    private long selStart;
+    private long selEnd;
+    private int hoverClip = -1;
+
+    private DragMode drag;
+    private bool dragged;
+    private double downX;
+    private long downFrame;
+    private long anchor;
+    private long moveOffset;
+    private long panStartView;
+    private int dragClip = -1;
+    private long grabOffset;
+    private TimelineLayout? dragBase;
+    private TimelineLayout? preview;
+
+    private StreamGeometry? geometry;
+    private (TimelineLayout? Layout, int Peaks, Size Size, long Start, long Length, bool Separate) geometryKey;
+    private int drawnVersion = -1;
+
+    public WaveformView()
+    {
+        // Prende il focus quando ci si clicca: così le frecce vanno all'editor anche se prima
+        // la tastiera era nell'albero delle cartelle. Il bordo azzurro mostra che ha il focus.
+        Focusable = true;
+        FocusVisualStyle = null;
+        ClipToBounds = true;
+    }
+
+    private enum DragMode
+    {
+        None,
+        Select,
+        MoveSelection,
+        MoveClip,
+        TrimStart,
+        TrimEnd,
+        MoveSplit,
+        Pan,
+    }
+
+    /// <summary>Click: frame da cui riprodurre (cursore spostato qui).</summary>
+    public event Action<long>? SeekRequested;
+
+    /// <summary>Fine di un trascinamento di clip (spostamento o bordo): (versione di partenza, risultato).</summary>
+    public event Action<TimelineLayout, TimelineLayout>? ClipEditRequested;
+
+    public EditTimeline? Timeline
+    {
+        get => timeline;
+        set
+        {
+            timeline = value;
+            fit = true;
+            viewStart = playFrame = cursorFrame = selStart = selEnd = 0;
+            drag = DragMode.None;
+            preview = null;
+            geometry = null;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>False (default): una forma d'onda sola anche per i file stereo. True: un riquadro per canale.</summary>
+    public bool SeparateChannels
+    {
+        get => separateChannels;
+        set
+        {
+            separateChannels = value;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>A-B attivo: la selezione (la zona che si ripete) diventa verde.</summary>
+    public bool LoopEnabled
+    {
+        get => loopEnabled;
+        set
+        {
+            loopEnabled = value;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>Strumento mano: trascinando si sposta la vista, senza toccare cursore e selezione.</summary>
+    public bool HandTool
+    {
+        get => handTool;
+        set
+        {
+            handTool = value;
+            Cursor = value ? Cursors.Hand : null;
+        }
+    }
+
+    /// <summary>La vista resta sulla selezione (non segue la riproduzione) e lo zoom si centra su di essa.</summary>
+    public bool LockToSelection
+    {
+        get => lockToSelection;
+        set
+        {
+            lockToSelection = value;
+            if (value)
+                ZoomToSelection();
+        }
+    }
+
+    public long PlayFrame
+    {
+        get => playFrame;
+        set
+        {
+            if (playFrame == value)
+                return;
+            playFrame = value;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>Punto di inserimento per "incolla". Si sposta solo con il click del mouse.</summary>
+    public long CursorFrame
+    {
+        get => cursorFrame;
+        set
+        {
+            cursorFrame = Math.Clamp(value, 0, FrameCount);
+            InvalidateVisual();
+        }
+    }
+
+    public long SelectionStart => selStart;
+
+    public long SelectionEnd => selEnd;
+
+    public bool HasSelection => selEnd > selStart;
+
+    private TimelineLayout? CurrentLayout => preview ?? timeline?.Layout;
+
+    private long FrameCount => CurrentLayout?.Length ?? 0;
+
+    private bool IsClipDrag => drag is DragMode.MoveClip or DragMode.TrimStart or DragMode.TrimEnd or DragMode.MoveSplit;
+
+    private bool HoldsView => drag != DragMode.None || handTool || (lockToSelection && HasSelection);
+
+    public void SetSelection(long start, long end)
+    {
+        selStart = Math.Clamp(Math.Min(start, end), 0, FrameCount);
+        selEnd = Math.Clamp(Math.Max(start, end), 0, FrameCount);
+        cursorFrame = selStart;
+        InvalidateVisual();
+    }
+
+    public void ClearSelection()
+    {
+        selStart = selEnd = 0;
+        InvalidateVisual();
+    }
+
+    /// <summary>"Tutto": mostra l'intero brano (annulla lo zoom).</summary>
+    public void ZoomToFit()
+    {
+        fit = true;
+        InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Zoom avanti (factor &lt; 1) o indietro (&gt; 1). Il centro è la barra di riproduzione (o la selezione,
+    /// se la vista è bloccata su di essa): la vista si posiziona subito lì, senza passare dal brano intero.
+    /// </summary>
+    public void ZoomBy(double factor)
+    {
+        if (timeline is null || FrameCount == 0)
+            return;
+        UpdateView();
+        long pivot = lockToSelection && HasSelection ? (selStart + selEnd) / 2 : playFrame;
+        double relative = lockToSelection && HasSelection
+            ? 0.5
+            : pivot >= viewStart && pivot <= viewStart + viewLength ? (pivot - viewStart) / (double)viewLength : 0.5;
+        ZoomAround(pivot, relative, factor);
+    }
+
+    /// <summary>Riempie la vista con la selezione (con un po' di margine).</summary>
+    public void ZoomToSelection()
+    {
+        if (!HasSelection)
+            return;
+        long margin = (selEnd - selStart) / 20;
+        viewStart = selStart - margin;
+        viewLength = Math.Max(MinViewLength, selEnd - selStart + 2 * margin);
+        fit = viewLength >= FrameCount;
+        ClampView();
+        InvalidateVisual();
+    }
+
+    private void ZoomAround(long pivot, double relative, double factor)
+    {
+        long total = FrameCount;
+        long newLength = Math.Clamp((long)(viewLength * factor), Math.Min(MinViewLength, total), total);
+        viewStart = pivot - (long)(relative * newLength);
+        viewLength = newLength;
+        fit = newLength >= total;
+        ClampView();
+        InvalidateVisual();
+    }
+
+    /// <summary>Durante la riproduzione: se la barra esce dalla vista zoomata, la vista la segue.</summary>
+    public void EnsureVisible(long frame)
+    {
+        if (fit || HoldsView)
+            return;
+        if (frame >= viewStart && frame < viewStart + viewLength)
+            return;
+        viewStart = frame - viewLength / 10;
+        ClampView();
+        InvalidateVisual();
+    }
+
+    /// <summary>Da chiamare periodicamente: ridisegna se sono arrivati nuovi picchi o modifiche.</summary>
+    public void RefreshIfDirty()
+    {
+        if (timeline is not null && timeline.Version != drawnVersion)
+            InvalidateVisual();
+    }
+
+    // ================================================================ disegno
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var size = RenderSize;
+        dc.DrawRectangle(BackgroundBrush, null, new Rect(size));
+        if (timeline is null || CurrentLayout is not { } layout || size.Width < 1 || size.Height < 1)
+            return;
+
+        drawnVersion = timeline.Version;
+        UpdateView();
+        selStart = Math.Min(selStart, FrameCount);
+        selEnd = Math.Min(selEnd, FrameCount);
+
+        // Clip: riquadro con gli angoli ben arrotondati (in alto e in basso) e la barra per trascinarle.
+        double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        for (int i = 0; i < layout.Clips.Length; i++)
+        {
+            var clip = layout.Clips[i];
+            var rect = SpanRect(clip.Position, clip.End, size);
+            if (rect.Right <= 0 || rect.Left >= size.Width)
+                continue;
+            if (rect.Width > 16)
+            {
+                // Stacco scuro tra una clip e l'altra, ma non all'inizio e alla fine del brano:
+                // lì il bordo della clip coincide con quello della forma d'onda (e con il cursore a inizio/fine).
+                double left = clip.Position > 0 ? 3 : 0;
+                double right = clip.End < layout.Length ? 3 : 0;
+                rect = new Rect(rect.X + left, rect.Y, rect.Width - left - right, rect.Height);
+            }
+            double radius = Math.Min(CornerRadius, rect.Width / 2);
+
+            dc.DrawGeometry(ClipBrush, ClipPen, Rounded(new Rect(rect.X + 0.5, MarkerStrip + 0.5, Math.Max(1, rect.Width - 1), Math.Max(1, size.Height - MarkerStrip - 1)), radius, radius));
+            bool hovered = i == hoverClip && !(IsClipDrag && dragged);
+            var headerBrush = hovered ? HeaderActiveBrush : i % 2 == 0 ? HeaderBrush : HeaderAltBrush;
+            var headerRect = new Rect(rect.X + 0.5, MarkerStrip + 0.5, Math.Max(1, rect.Width - 1), HeaderHeight);
+            dc.DrawGeometry(headerBrush, null, Rounded(headerRect, radius, 0));
+            if (layout.Clips.Length > 1)
+                DrawClipLabel(dc, headerRect, $"{i + 1}  ·  {FormatLength(clip.Length)}", $"{i + 1}", pixelsPerDip);
+        }
+
+        if (HasSelection)
+        {
+            var selection = SpanRect(selStart, selEnd, size);
+            dc.DrawRectangle(loopEnabled ? LoopSelectionBrush : SelectionBrush, null, selection);
+            dc.DrawLine(SelectionEdgePen, new Point(selection.Left, 0), new Point(selection.Left, size.Height));
+            dc.DrawLine(SelectionEdgePen, new Point(selection.Right, 0), new Point(selection.Right, size.Height));
+        }
+
+        var key = (layout, layout.PeakVersion, size, viewStart, viewLength, separateChannels);
+        if (geometry is null || key != geometryKey)
+        {
+            geometry = BuildGeometry(layout, size);
+            geometryKey = key;
+        }
+
+        double playX = Math.Clamp(FrameToX(playFrame), 0, size.Width);
+        dc.PushClip(new RectangleGeometry(new Rect(0, 0, playX, size.Height)));
+        dc.DrawGeometry(PlayedBrush, null, geometry);
+        dc.Pop();
+        dc.PushClip(new RectangleGeometry(new Rect(playX, 0, size.Width - playX, size.Height)));
+        dc.DrawGeometry(WaveBrush, null, geometry);
+        dc.Pop();
+
+        // Cursore (ambra) e barra di riproduzione (azzurra): 1 pixel,
+        // in colori che non compaiono altrove (forma d'onda bianca/verde, divisioni rosa).
+        // Restano dentro la cornice arrotondata delle clip: niente linee nella fascia dei triangoli
+        // né fuori dagli angoli, e a fine brano la linea sta sull'ultimo pixel invece che oltre il bordo.
+        dc.PushClip(Rounded(new Rect(0, MarkerStrip, size.Width, Math.Max(1, size.Height - MarkerStrip)), CornerRadius, CornerRadius));
+        double cursorX = FrameToX(cursorFrame);
+        if (cursorX >= -0.5 && cursorX <= size.Width + 0.5)
+            DrawVerticalLine(dc, CursorBrush, cursorX, size);
+
+        double headX = FrameToX(playFrame);
+        if (headX >= -0.5 && headX <= size.Width + 0.5)
+            DrawVerticalLine(dc, PlayheadBrush, headX, size);
+        dc.Pop();
+
+        // Punti di divisione tra clip attaccate: sopra a tutto (anche al cursore), così si vedono sempre.
+        for (int i = 1; i < layout.Clips.Length; i++)
+        {
+            if (layout.Clips[i - 1].End != layout.Clips[i].Position)
+                continue; // tra clip separate da silenzio il confine si vede già
+            double x = FrameToX(layout.Clips[i].Position);
+            if (x < -6 || x > size.Width + 6)
+                continue;
+            dc.DrawLine(SplitPen, new Point(x, HeaderBottom), new Point(x, size.Height));
+            dc.DrawGeometry(SplitBrush, null, SplitMarker(x));
+        }
+    }
+
+    /// <summary>Linea verticale di 1 pixel, dall'alto delle clip in giù, sempre dentro il controllo.</summary>
+    private static void DrawVerticalLine(DrawingContext dc, Brush brush, double x, Size size) =>
+        dc.DrawRectangle(brush, null, new Rect(Math.Clamp(Math.Floor(x), 0, Math.Max(0, size.Width - 1)), MarkerStrip, 1, Math.Max(0, size.Height - MarkerStrip)));
+
+    /// <summary>Rettangolo con gli angoli arrotondati: raggio <paramref name="top"/> in alto e <paramref name="bottom"/> in basso (0 = spigolo).</summary>
+    private static Geometry Rounded(Rect r, double top, double bottom)
+    {
+        top = Math.Min(top, Math.Min(r.Width / 2, r.Height / 2));
+        bottom = Math.Min(bottom, Math.Min(r.Width / 2, r.Height / 2));
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
+        {
+            ctx.BeginFigure(new Point(r.Left, r.Bottom - bottom), isFilled: true, isClosed: true);
+            ctx.LineTo(new Point(r.Left, r.Top + top), true, false);
+            if (top > 0)
+                ctx.ArcTo(new Point(r.Left + top, r.Top), new Size(top, top), 0, false, SweepDirection.Clockwise, true, false);
+            ctx.LineTo(new Point(r.Right - top, r.Top), true, false);
+            if (top > 0)
+                ctx.ArcTo(new Point(r.Right, r.Top + top), new Size(top, top), 0, false, SweepDirection.Clockwise, true, false);
+            ctx.LineTo(new Point(r.Right, r.Bottom - bottom), true, false);
+            if (bottom > 0)
+                ctx.ArcTo(new Point(r.Right - bottom, r.Bottom), new Size(bottom, bottom), 0, false, SweepDirection.Clockwise, true, false);
+            ctx.LineTo(new Point(r.Left + bottom, r.Bottom), true, false);
+            if (bottom > 0)
+                ctx.ArcTo(new Point(r.Left, r.Bottom - bottom), new Size(bottom, bottom), 0, false, SweepDirection.Clockwise, true, false);
+        }
+
+        geometry.Freeze();
+        return geometry;
+    }
+    /// <summary>
+    /// Per ogni clip visibile e ogni colonna di pixel prende min/max dei frame che vi ricadono
+    /// e costruisce un poligono pieno per riquadro (uno solo, o uno per canale).
+    /// </summary>
+    private StreamGeometry BuildGeometry(TimelineLayout layout, Size size)
+    {
+        var result = new StreamGeometry();
+        int width = Math.Max(1, (int)size.Width);
+        int channels = Math.Clamp(timeline!.Channels, 1, 2);
+        int lanes = separateChannels ? channels : 1;
+        double top = HeaderBottom + 2;
+        double laneHeight = Math.Max(1, size.Height - top - 2) / lanes;
+
+        using (var ctx = result.Open())
+        {
+            foreach (var clip in layout.Clips)
+            {
+                double x1 = FrameToX(clip.Position), x2 = FrameToX(clip.End);
+                if (x2 <= 0 || x1 >= width)
+                    continue;
+
+                int col1 = (int)Math.Max(0, Math.Floor(x1));
+                int col2 = (int)Math.Min(width, Math.Ceiling(x2));
+                if (col2 <= col1)
+                    col2 = Math.Min(width, col1 + 1);
+                int columns = col2 - col1;
+                if (columns <= 0)
+                    continue;
+
+                var upper = new Point[columns];
+                var lower = new Point[columns];
+                for (int lane = 0; lane < lanes; lane++)
+                {
+                    double mid = top + laneHeight * (lane + 0.5);
+                    double half = laneHeight * 0.45;
+
+                    for (int k = 0; k < columns; k++)
+                    {
+                        int col = col1 + k;
+                        long a = viewStart + (long)((double)col * viewLength / width);
+                        long b = viewStart + (long)((double)(col + 1) * viewLength / width);
+                        a = Math.Clamp(a, clip.Position, clip.End - 1);
+                        b = Math.Clamp(b, a + 1, clip.End);
+
+                        float lo = 0, hi = 0;
+                        if (separateChannels)
+                        {
+                            clip.AccumulateRange(lane, a - clip.Position, b - clip.Position, ref lo, ref hi);
+                        }
+                        else
+                        {
+                            for (int ch = 0; ch < channels; ch++)
+                                clip.AccumulateRange(ch, a - clip.Position, b - clip.Position, ref lo, ref hi);
+                        }
+
+                        double yTop = mid - hi * half;
+                        double yBottom = mid - lo * half;
+                        if (yBottom - yTop < 1)
+                        {
+                            double c = (yTop + yBottom) / 2;
+                            yTop = c - 0.5;
+                            yBottom = c + 0.5;
+                        }
+
+                        upper[k] = new Point(col + 0.5, yTop);
+                        lower[columns - 1 - k] = new Point(col + 0.5, yBottom);
+                    }
+
+                    ctx.BeginFigure(upper[0], isFilled: true, isClosed: true);
+                    ctx.PolyLineTo(upper, isStroked: false, isSmoothJoin: false);
+                    ctx.PolyLineTo(lower, isStroked: false, isSmoothJoin: false);
+                }
+            }
+        }
+
+        result.Freeze();
+        return result;
+    }
+
+    private static Geometry SplitMarker(double x)
+    {
+        var marker = new StreamGeometry();
+        using (var ctx = marker.Open())
+        {
+            // Nella fascia sopra la barra delle clip, con la punta che tocca la barra.
+            ctx.BeginFigure(new Point(x - 6.5, 0), isFilled: true, isClosed: true);
+            ctx.LineTo(new Point(x + 6.5, 0), isStroked: false, isSmoothJoin: false);
+            ctx.LineTo(new Point(x, MarkerStrip), isStroked: false, isSmoothJoin: false);
+        }
+
+        marker.Freeze();
+        return marker;
+    }
+
+    /// <summary>Etichetta nella barra della clip: testo lungo se c'è spazio, altrimenti solo il numero.</summary>
+    private static void DrawClipLabel(DrawingContext dc, Rect header, string full, string shortText, double pixelsPerDip)
+    {
+        foreach (string text in new[] { full, shortText })
+        {
+            var formatted = new FormattedText(text, System.Globalization.CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight, LabelFont, 10, LabelBrush, pixelsPerDip);
+            if (formatted.Width + 14 > header.Width)
+                continue;
+            dc.PushClip(new RectangleGeometry(header));
+            dc.DrawText(formatted, new Point(header.X + 7, header.Y + (HeaderHeight - formatted.Height) / 2));
+            dc.Pop();
+            return;
+        }
+    }
+
+    private string FormatLength(long frames)
+    {
+        var t = TimeSpan.FromSeconds(frames / (double)Math.Max(1, timeline?.SampleRate ?? 1));
+        return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss\.fff") : t.ToString(@"m\:ss\.fff");
+    }
+
+    private Rect SpanRect(long a, long b, Size size)
+    {
+        double x1 = Math.Clamp(FrameToX(a), 0, size.Width);
+        double x2 = Math.Clamp(FrameToX(b), 0, size.Width);
+        return new Rect(x1, 0, Math.Max(1, x2 - x1), size.Height);
+    }
+
+    protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnGotKeyboardFocus(e);
+        InvalidateVisual();
+    }
+
+    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnLostKeyboardFocus(e);
+        InvalidateVisual();
+    }
+
+    // ================================================================ vista e coordinate
+
+    private void UpdateView()
+    {
+        if (IsClipDrag || drag == DragMode.Pan)
+            return; // la vista resta ferma mentre si trascina
+
+        long total = Math.Max(1, FrameCount);
+        if (fit)
+        {
+            viewStart = 0;
+            viewLength = total;
+            return;
+        }
+
+        viewLength = Math.Clamp(viewLength, Math.Min(MinViewLength, total), total);
+        ClampView();
+    }
+
+    private void ClampView() => viewStart = Math.Clamp(viewStart, 0, Math.Max(0, FrameCount - viewLength));
+
+    private double FrameToX(long frame) => (frame - viewStart) * ActualWidth / viewLength;
+
+    private long XToFrameRaw(double x) => viewStart + (long)(x / Math.Max(1, ActualWidth) * viewLength);
+
+    private long XToFrame(double x) => Math.Clamp(XToFrameRaw(x), 0, FrameCount);
+
+    /// <summary>Cosa c'è sotto il mouse: bordo di una clip, la sua barra, o niente.</summary>
+    private (DragMode Mode, int Clip) HitTest(Point p)
+    {
+        if (CurrentLayout is not { } layout)
+            return (DragMode.None, -1);
+
+        // Il triangolo di un punto di divisione (clip attaccate): si trascina per spostare il punto.
+        if (p.Y <= MarkerStrip + 2)
+        {
+            for (int i = 1; i < layout.Clips.Length; i++)
+            {
+                if (layout.Clips[i - 1].End == layout.Clips[i].Position && Math.Abs(p.X - FrameToX(layout.Clips[i].Position)) <= 8)
+                    return (DragMode.MoveSplit, i - 1);
+            }
+        }
+
+        for (int i = 0; i < layout.Clips.Length; i++)
+        {
+            var clip = layout.Clips[i];
+            double x1 = FrameToX(clip.Position), x2 = FrameToX(clip.End);
+            if (p.X < x1 - 0.5 || p.X > x2 + 0.5)
+                continue;
+
+            bool wide = x2 - x1 > EdgeGrip * 3;
+            if (wide && x2 - p.X <= EdgeGrip)
+                return (DragMode.TrimEnd, i);
+            if (wide && p.X - x1 <= EdgeGrip)
+                return (DragMode.TrimStart, i);
+            if (p.Y > MarkerStrip && p.Y <= HeaderBottom)
+                return (DragMode.MoveClip, i);
+        }
+
+        return (DragMode.None, -1);
+    }
+
+    // ================================================================ mouse
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        if (timeline is null)
+            return;
+
+        Focus();
+        UpdateView();
+        var p = e.GetPosition(this);
+        downX = p.X;
+        downFrame = XToFrame(p.X);
+        dragged = false;
+        preview = null;
+
+        if (handTool)
+        {
+            drag = DragMode.Pan;
+            panStartView = viewStart;
+            if (fit)
+                fit = false;
+            Cursor = Cursors.ScrollWE;
+            CaptureMouse();
+            e.Handled = true;
+            return;
+        }
+
+        bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        var (hit, index) = HitTest(p);
+        var layout = timeline.Layout;
+
+        if (hit != DragMode.None)
+        {
+            var clip = layout.Clips[index];
+            if (hit == DragMode.MoveClip && e.ClickCount == 2)
+            {
+                SetSelection(clip.Position, clip.End); // doppio click sulla barra: seleziona la clip
+                return;
+            }
+
+            drag = hit;
+            dragClip = index;
+            dragBase = layout;
+            grabOffset = XToFrameRaw(p.X) - (hit is DragMode.TrimEnd or DragMode.MoveSplit ? clip.End : clip.Position);
+        }
+        else if (!shift && HasSelection && downFrame >= selStart && downFrame <= selEnd)
+        {
+            drag = DragMode.MoveSelection; // se non si trascina, è un click dentro la selezione (che resta)
+            moveOffset = downFrame - selStart;
+        }
+        else if (shift)
+        {
+            drag = DragMode.Select;
+            dragged = true;
+            anchor = cursorFrame;
+            SetSelection(anchor, downFrame);
+            cursorFrame = anchor;
+        }
+        else
+        {
+            drag = DragMode.Select;
+            anchor = downFrame;
+        }
+
+        CaptureMouse();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var p = e.GetPosition(this);
+        if (drag == DragMode.None || timeline is null)
+        {
+            UpdateHover(p);
+            return;
+        }
+
+        if (!dragged && Math.Abs(p.X - downX) < DragThreshold)
+            return;
+        dragged = true;
+
+        long raw = XToFrameRaw(p.X);
+        switch (drag)
+        {
+            case DragMode.Pan:
+                viewStart = panStartView - (long)((p.X - downX) / Math.Max(1, ActualWidth) * viewLength);
+                ClampView();
+                InvalidateVisual();
+                break;
+            case DragMode.Select:
+                long frame = XToFrame(p.X);
+                SetSelection(anchor, frame);
+                cursorFrame = Math.Min(anchor, frame);
+                break;
+            case DragMode.MoveSelection:
+                // Si sposta solo la selezione (stessa lunghezza), non l'audio.
+                long length = selEnd - selStart;
+                long start = Math.Clamp(XToFrame(p.X) - moveOffset, 0, Math.Max(0, FrameCount - length));
+                selStart = start;
+                selEnd = start + length;
+                cursorFrame = selStart;
+                InvalidateVisual();
+                break;
+            case DragMode.MoveClip:
+                preview = dragBase!.MoveClip(dragClip, raw - grabOffset).Layout;
+                InvalidateVisual();
+                break;
+            case DragMode.TrimStart:
+                preview = dragBase!.TrimClip(dragClip, ClipEdge.Start, raw - grabOffset).Layout;
+                InvalidateVisual();
+                break;
+            case DragMode.TrimEnd:
+                preview = dragBase!.TrimClip(dragClip, ClipEdge.End, raw - grabOffset).Layout;
+                InvalidateVisual();
+                break;
+            case DragMode.MoveSplit:
+                preview = dragBase!.MoveSplit(dragClip, raw - grabOffset).Layout;
+                InvalidateVisual();
+                break;
+        }
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        if (drag == DragMode.None)
+            return;
+
+        var mode = drag;
+        var result = preview;
+        var basedOn = dragBase;
+        drag = DragMode.None;
+        preview = null;
+        dragBase = null;
+        ReleaseMouseCapture();
+
+        if (mode == DragMode.Pan)
+        {
+            Cursor = handTool ? Cursors.Hand : null;
+            InvalidateVisual();
+            return;
+        }
+
+        if (!dragged)
+        {
+            if (mode == DragMode.MoveClip && basedOn is not null)
+            {
+                var clip = basedOn.Clips[dragClip]; // click sulla barra: seleziona la clip
+                SetSelection(clip.Position, clip.End);
+            }
+            else
+            {
+                // Click: il cursore va qui. Dentro la selezione la selezione resta; fuori la si toglie.
+                if (mode != DragMode.MoveSelection)
+                    ClearSelection();
+                CursorFrame = downFrame;
+                SeekRequested?.Invoke(downFrame);
+            }
+        }
+        else if (mode is DragMode.MoveClip or DragMode.TrimStart or DragMode.TrimEnd or DragMode.MoveSplit
+                 && basedOn is not null && result is not null && result != basedOn)
+        {
+            ClearSelection();
+            ClipEditRequested?.Invoke(basedOn, result);
+        }
+
+        UpdateHover(e.GetPosition(this));
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        if (hoverClip != -1)
+        {
+            hoverClip = -1;
+            InvalidateVisual();
+        }
+    }
+
+    private void UpdateHover(Point p)
+    {
+        if (handTool)
+        {
+            Cursor = Cursors.Hand;
+            return;
+        }
+
+        var (hit, index) = HitTest(p);
+        long frame = XToFrame(p.X);
+        Cursor = hit switch
+        {
+            DragMode.TrimStart or DragMode.TrimEnd or DragMode.MoveSplit => Cursors.SizeWE,
+            DragMode.MoveClip => Cursors.SizeAll,
+            _ when HasSelection && frame >= selStart && frame <= selEnd => Cursors.ScrollWE,
+            _ => Cursors.IBeam,
+        };
+
+        int hover = hit == DragMode.MoveClip ? index : -1;
+        if (hover != hoverClip)
+        {
+            hoverClip = hover;
+            InvalidateVisual();
+        }
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        if (timeline is null || FrameCount == 0 || drag != DragMode.None)
+            return;
+
+        UpdateView();
+        double x = e.GetPosition(this).X;
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            ZoomAround(XToFrame(x), x / Math.Max(1, ActualWidth), e.Delta > 0 ? 0.8 : 1.25);
+        }
+        else
+        {
+            viewStart -= Math.Sign(e.Delta) * viewLength / 10;
+            ClampView();
+            InvalidateVisual();
+        }
+
+        e.Handled = true;
+    }
+
+    private static T Frozen<T>(T freezable) where T : Freezable
+    {
+        freezable.Freeze();
+        return freezable;
+    }
+}

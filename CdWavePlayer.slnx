@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CdWave.Core/CdWave.Core.csproj" />
+    <Project Path="src/CdWave.Player/CdWave.Player.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/CdProbe/CdProbe.csproj" />
+    <Project Path="tools/IconGen/IconGen.csproj" />
+  </Folder>
+</Solution>

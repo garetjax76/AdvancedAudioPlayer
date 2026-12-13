@@ -1,0 +1,47 @@
+﻿<Window x:Class="CdWave.Player.WindowsIntegrationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Integrazione con Windows" Width="620" SizeToContent="Height" Icon="Assets/aap.ico"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="#252526" Foreground="#DDDDDD">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="Padding" Value="12,4" />
+            <Setter Property="Background" Value="#333333" />
+            <Setter Property="Foreground" Value="#DDDDDD" />
+            <Setter Property="BorderBrush" Value="#555555" />
+        </Style>
+    </Window.Resources>
+    <StackPanel Margin="18">
+        <TextBlock FontSize="16" FontWeight="SemiBold" Text="Aprire AAP per i CD e i file audio" />
+        <TextBlock TextWrapping="Wrap" Margin="0,8,0,0" Foreground="#BBBBBB"
+                   Text="La registrazione aggiunge AAP - Advanced Audio Player a 'Apri con', alle App predefinite e alle opzioni AutoPlay dei CD audio. Vale solo per il tuo utente e non richiede diritti di amministratore. Windows non permette ai programmi di diventare predefiniti da soli: dopo la registrazione scegli tu AAP nelle Impostazioni." />
+
+        <Border Background="#1E1E1E" Padding="10" Margin="0,12,0,0" CornerRadius="3">
+            <StackPanel>
+                <TextBlock x:Name="StatusText" FontWeight="SemiBold" />
+                <TextBlock x:Name="PathText" Foreground="#999999" TextWrapping="Wrap" Margin="0,4,0,0" FontFamily="Consolas" />
+                <TextBlock x:Name="WarningText" Foreground="#F0A030" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"
+                           Text="Attenzione: il programma sta girando dalla cartella di build (bin\Debug o bin\Release), che cambia a ogni compilazione. Prima pubblicalo in una cartella stabile (vedi README) e registra quella copia." />
+            </StackPanel>
+        </Border>
+
+        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Button x:Name="RegisterButton" Content="Registra AAP" Click="Register_Click" />
+            <Button x:Name="UnregisterButton" Content="Rimuovi registrazione" Click="Unregister_Click" />
+        </StackPanel>
+
+        <TextBlock FontWeight="SemiBold" Margin="0,18,0,4" Text="Poi, in Impostazioni di Windows:" />
+        <TextBlock TextWrapping="Wrap" Foreground="#BBBBBB"
+                   Text="1. AutoPlay → 'CD audio' → scegli 'Riproduci CD audio (AAP - Advanced Audio Player)'. Da quel momento, inserendo un CD il programma si apre e suona la prima traccia." />
+        <TextBlock TextWrapping="Wrap" Foreground="#BBBBBB" Margin="0,4,0,0"
+                   Text="2. App predefinite → 'Scegli le app predefinite per tipo di file' (o 'Imposta impostazioni predefinite per app' → AAP - Advanced Audio Player) e assegna .wav, .mp3, .flac… In alternativa: tasto destro su un file → Apri con → Scegli un'altra app → AAP - Advanced Audio Player → 'Usa sempre questa app'." />
+
+        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Button Content="Apri impostazioni AutoPlay" Click="AutoPlay_Click" />
+            <Button Content="Apri App predefinite" Click="DefaultApps_Click" />
+            <Button Content="Chiudi" Click="Close_Click" IsCancel="True" />
+        </StackPanel>
+    </StackPanel>
+</Window>
