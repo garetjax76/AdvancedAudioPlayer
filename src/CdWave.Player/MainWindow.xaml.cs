@@ -368,6 +368,7 @@ public partial class MainWindow : Window
         savePath = null;
         saveFormat = null;
         TitleText.Text = "Nessun brano";
+        TitleText.ToolTip = null;
         TagsPanel.Visibility = Visibility.Collapsed;
         InfoText.Text = "";
         EmptyHint.Visibility = Visibility.Visible;
@@ -396,22 +397,41 @@ public partial class MainWindow : Window
     private void ShowHeader(AudioRef audio, MusicTags? tags)
     {
         TitleText.Text = tags?.Title ?? audio.Title;
+        TitleText.ToolTip = audio.IsCd ? $"CD audio · unità {audio.Drive!.Letter}: · traccia {audio.Track!.Number}" : audio.FilePath;
         ArtistText.Text = tags?.Artist ?? tags?.AlbumArtist ?? "";
         AlbumText.Text = tags?.Album is { } album ? album + (tags.Year is { } year ? $" ({year})" : "") : "";
         TrackText.Text = tags?.TrackNumber ?? "";
         GenreText.Text = tags?.Genre ?? "";
+        TagsPanel.Visibility = tags is null || tags.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+
+        FitHeader();
+        if (source is null)
+            return;
+        // Niente percorso (è nel tooltip del titolo): solo i dati tecnici; per i CD anche unità e traccia.
+        string cd = audio.IsCd ? $"CD {audio.Drive!.Letter}: · traccia {audio.Track!.Number}  ·  " : "";
+        InfoText.Text = $"{cd}{source.SampleRate / 1000.0:0.#} kHz  ·  {(source.Channels == 1 ? "mono" : source.Channels == 2 ? "stereo" : $"{source.Channels} ch")}  ·  {FormatFrames(source.FrameCount, source.SampleRate)}";
+        FitHeader();
+    }
+
+    /// <summary>Spazio minimo del titolo: gli attributi a destra usano il resto e, se non ci stanno, vanno a capo.</summary>
+    private const double MinTitleWidth = 220;
+
+    private void HeaderPanel_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged)
+            FitHeader();
+    }
+
+    /// <summary>Mostra gli attributi presenti e limita la loro larghezza, così il titolo ha sempre almeno <see cref="MinTitleWidth"/>.</summary>
+    private void FitHeader()
+    {
         ArtistTag.Visibility = ArtistText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         AlbumTag.Visibility = AlbumText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TrackTag.Visibility = TrackText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         GenreTag.Visibility = GenreText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TagsPanel.Visibility = tags is null || tags.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
-
-        if (source is null)
-            return;
-        string where = audio.IsCd ? $"CD audio · unità {audio.Drive!.Letter}: · traccia {audio.Track!.Number}" : audio.FilePath!;
-        InfoText.Text = $"{where}  ·  {source.SampleRate} Hz  ·  {source.Channels} ch  ·  {FormatFrames(source.FrameCount, source.SampleRate)}";
+        if (HeaderPanel.ActualWidth > 0)
+            AttributesPanel.MaxWidth = Math.Max(160, HeaderPanel.ActualWidth - MinTitleWidth - AttributesPanel.Margin.Left);
     }
-
     // ================================================================ riproduzione
 
     private void Play()
