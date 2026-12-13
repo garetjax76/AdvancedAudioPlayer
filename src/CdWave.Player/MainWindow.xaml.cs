@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using Velopack;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -99,27 +100,37 @@ public partial class MainWindow : Window
         timer.Start();
         StatusText.Text = Help;
 
-        Loaded += (_, _) => OpenStartLocation();
+        Loaded += (_, _) =>
+        {
+            OpenStartLocation();
+            _ = CheckForUpdatesAsync(silent: true);
+        };
         Closing += (_, e) => e.Cancel = !ConfirmDiscard();
         Closed += (_, _) =>
         {
             timer.Stop();
-            settings.LastFolder = Browser.CurrentFolder;
-            settings.BrowserWidth = BrowserColumn.ActualWidth;
-            double leftHeight = BrowserRow.ActualHeight + PlaylistRow.ActualHeight;
-            if (leftHeight > 0)
-                settings.PlaylistShare = PlaylistRow.ActualHeight / leftHeight;
-            settings.SeparateChannels = WaveView.SeparateChannels;
-            settings.Volume = VolumeSlider.Value;
-            settings.Muted = player.Muted;
-            settings.Repeat = Playlist.Repeat.ToString();
-            settings.Save();
-            SavePlaylist();
+            SaveState();
             UnloadCurrent();
             player.Dispose();
             Browser.Dispose();
             cds.Dispose();
         };
+    }
+
+    /// <summary>Impostazioni e playlist su disco (alla chiusura e prima di installare un aggiornamento).</summary>
+    private void SaveState()
+    {
+        settings.LastFolder = Browser.CurrentFolder;
+        settings.BrowserWidth = BrowserColumn.ActualWidth;
+        double leftHeight = BrowserRow.ActualHeight + PlaylistRow.ActualHeight;
+        if (leftHeight > 0)
+            settings.PlaylistShare = PlaylistRow.ActualHeight / leftHeight;
+        settings.SeparateChannels = WaveView.SeparateChannels;
+        settings.Volume = VolumeSlider.Value;
+        settings.Muted = player.Muted;
+        settings.Repeat = Playlist.Repeat.ToString();
+        settings.Save();
+        SavePlaylist();
     }
 
     // ================================================================ avvio, riga di comando, AutoPlay
@@ -1049,9 +1060,91 @@ public partial class MainWindow : Window
 
     private void About_Click(object sender, RoutedEventArgs e) =>
         MessageBox.Show(this,
-            $"{AppInfo.Name}\nVersione {typeof(MainWindow).Assembly.GetName().Version}\n\n" +
-            "Player ed editor audio che legge anche i CD audio.\nAudio: NAudio (licenza MIT).",
+            $"{AppInfo.Name}\nVersione {AppUpdater.CurrentVersion}" +
+            (AppUpdater.IsInstalled ? "" : " (non installata: gli aggiornamenti automatici funzionano solo con AdvancedAudioPlayer-win-Setup.exe)") +
+            $"\n\nPlayer ed editor audio che legge anche i CD audio.\n{AppUpdater.RepositoryUrl}\n\nAudio: NAudio (licenza MIT).",
             "Informazioni su AAP", MessageBoxButton.OK, MessageBoxImage.Information);
+
+    private void ProjectPage_Click(object sender, RoutedEventArgs e) => ShellActions.Open(AppUpdater.RepositoryUrl);
+
+    // ================================================================ aggiornamenti (Velopack + release di GitHub)
+
+    private UpdateInfo? pendingUpdate;
+    private bool updating;
+
+    private void CheckUpdates_Click(object sender, RoutedEventArgs e) => _ = CheckForUpdatesAsync(silent: false);
+
+    /// <summary>
+    /// Cerca una versione più nuova su GitHub. In silenzio (all'avvio) mostra solo il pulsante verde se c'è;
+    /// su richiesta dice anche se è già aggiornato o se non si può controllare.
+    /// </summary>
+    private async Task CheckForUpdatesAsync(bool silent)
+    {
+        if (!AppUpdater.IsInstalled)
+        {
+            if (!silent)
+                MessageBox.Show(this,
+                    $"Questa copia di AAP non è stata installata con AdvancedAudioPlayer-win-Setup.exe, quindi non si aggiorna da sola.\n\n" +
+                    $"Per gli aggiornamenti automatici scarica e avvia AdvancedAudioPlayer-win-Setup.exe dalla pagina delle release:\n{AppUpdater.RepositoryUrl}/releases",
+                    "Aggiornamenti", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        try
+        {
+            if (!silent)
+                StatusText.Text = "Controllo degli aggiornamenti…";
+            var update = await AppUpdater.CheckAsync();
+            pendingUpdate = update;
+            if (update is null)
+            {
+                UpdateButton.Visibility = Visibility.Collapsed;
+                if (!silent)
+                    StatusText.Text = $"AAP è aggiornato (versione {AppUpdater.CurrentVersion}).";
+                return;
+            }
+
+            string version = update.TargetFullRelease.Version.ToString();
+            UpdateText.Text = $"Aggiorna a {version}";
+            UpdateButton.ToolTip = $"È disponibile AAP {version} (in uso: {AppUpdater.CurrentVersion}). Click per scaricarlo e riavviare.";
+            UpdateButton.Visibility = Visibility.Visible;
+            StatusText.Text = $"È disponibile AAP {version}: pulsante verde in alto per aggiornare.";
+        }
+        catch (Exception ex)
+        {
+            if (!silent)
+                StatusText.Text = $"Controllo aggiornamenti non riuscito: {ex.Message}";
+        }
+    }
+
+    private async void UpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (pendingUpdate is not { } update || updating || !ConfirmDiscard())
+            return;
+
+        updating = true;
+        UpdateButton.IsEnabled = false;
+        try
+        {
+            await AppUpdater.DownloadAsync(update, percent => Dispatcher.InvokeAsync(() =>
+            {
+                UpdateText.Text = $"Scarico… {percent}%";
+                StatusText.Text = $"Scarico AAP {update.TargetFullRelease.Version}: {percent}%";
+            }));
+
+            StatusText.Text = "Installo l'aggiornamento e riavvio…";
+            SaveState();
+            player.Pause();
+            AppUpdater.ApplyAndRestart(update); // chiude il programma e lo riapre aggiornato
+        }
+        catch (Exception ex)
+        {
+            updating = false;
+            UpdateButton.IsEnabled = true;
+            UpdateText.Text = $"Aggiorna a {update.TargetFullRelease.Version}";
+            StatusText.Text = $"Aggiornamento non riuscito: {ex.Message}";
+        }
+    }
 
     // ================================================================ trascinamento e tastiera
 

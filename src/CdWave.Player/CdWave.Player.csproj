@@ -11,6 +11,11 @@
     <AssemblyTitle>AAP - Advanced Audio Player</AssemblyTitle>
     <!-- Orso polare con le cuffie verdi: si rigenera con tools/IconGen -->
     <ApplicationIcon>Assets\aap.ico</ApplicationIcon>
+    <!-- Avvio da Program.Main: Velopack (installazione e aggiornamenti) deve intervenire prima di WPF -->
+    <StartupObject>CdWave.Player.Program</StartupObject>
+    <!-- Versione: la GitHub Action la sostituisce con quella del tag (v1.2.3 → 1.2.3) -->
+    <Version>1.1.0</Version>
+    <Authors>Jax</Authors>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,6 +24,7 @@
 
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
     <ProjectReference Include="..\CdWave.Core\CdWave.Core.csproj" />
   </ItemGroup>
 

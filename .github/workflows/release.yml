@@ -1,0 +1,71 @@
+# Pubblica una nuova versione di AAP a ogni tag "v1.2.3":
+#   git tag v1.2.3 && git push origin v1.2.3
+# Compila, crea con Velopack l'installer (AdvancedAudioPlayer-win-Setup.exe), il pacchetto portable e i pacchetti
+# di aggiornamento (completo + delta rispetto alla versione precedente) e li pubblica come release di GitHub.
+# Le copie installate trovano l'aggiornamento da sole all'avvio.
+# Note di rilascio: se esiste release-notes/v1.2.3.md diventa il testo della release.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  PACK_ID: AdvancedAudioPlayer
+  VPK_VERSION: 1.2.161
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Versione dal tag
+        id: version
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $notes = "release-notes/${{ github.ref_name }}.md"
+          if (Test-Path $notes) { "notes=$notes" >> $env:GITHUB_OUTPUT }
+
+      - name: Compila
+        run: >
+          dotnet publish src/CdWave.Player -c Release -r win-x64 --self-contained false -o publish
+          -p:DebugType=none -p:Version=${{ steps.version.outputs.version }}
+
+      - name: Installa Velopack (vpk)
+        run: dotnet tool install -g vpk --version ${{ env.VPK_VERSION }}
+
+      - name: Scarica la release precedente (per gli aggiornamenti delta)
+        continue-on-error: true
+        run: vpk download github --repoUrl ${{ github.server_url }}/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} --outputDir Releases
+
+      - name: Crea installer e pacchetti
+        shell: pwsh
+        run: |
+          $args = @(
+            'pack', '--packId', $env:PACK_ID, '--packVersion', '${{ steps.version.outputs.version }}',
+            '--packDir', 'publish', '--mainExe', 'AAP.exe', '--runtime', 'win-x64',
+            '--packTitle', 'AAP - Advanced Audio Player', '--packAuthors', 'Jax',
+            '--icon', 'src/CdWave.Player/Assets/aap.ico',
+            '--framework', 'net10-x64-desktop',
+            '--shortcuts', 'StartMenuRoot,Desktop',
+            '--outputDir', 'Releases')
+          if ('${{ steps.version.outputs.notes }}') { $args += @('--releaseNotes', '${{ steps.version.outputs.notes }}') }
+          vpk @args
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Pubblica la release su GitHub
+        run: >
+          vpk upload github --repoUrl ${{ github.server_url }}/${{ github.repository }}
+          --token ${{ secrets.GITHUB_TOKEN }} --outputDir Releases
+          --publish --merge --tag ${{ github.ref_name }} --releaseName "AAP ${{ steps.version.outputs.version }}"

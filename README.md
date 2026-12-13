@@ -10,6 +10,15 @@ C# / .NET 10 / WPF, solo Windows.
 - Salvataggio in WAV, AIFF, FLAC, MP3, M4A (AAC), WMA
 - Integrazione con Windows: AutoPlay dei CD audio, "Apri con", istanza singola
 
+## Installazione
+
+Scarica **AdvancedAudioPlayer-win-Setup.exe** dall'ultima [release](https://github.com/garetjax76/AdvancedAudioPlayer/releases/latest)
+e avvialo: AAP si installa per l'utente corrente (senza diritti di amministratore) e, se manca, scarica il .NET 10 Desktop Runtime.
+Gli aggiornamenti arrivano da soli: all'avvio compare il pulsante verde **"Aggiorna a …"** quando su GitHub c'è una versione nuova
+(oppure menu **? → Controlla aggiornamenti…**). Si disinstalla da Impostazioni → App.
+
+Il programma non è firmato digitalmente: al primo avvio Windows può mostrare "Windows ha protetto il PC" → "Ulteriori informazioni" → "Esegui comunque".
+
 ## Build ed esecuzione
 
 Richiede il [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
@@ -96,7 +105,7 @@ I file vengono decodificati in memoria (4 byte per campione): il limite è metà
 Le tracce CD in memoria occupano al massimo un quarto della RAM (tra 300 MB e 1,2 GB); quelle meno recenti vengono liberate.
 ## Aprire il programma con i CD e i file audio
 
-1. Pubblica il programma in una cartella stabile (la registrazione memorizza il percorso dell'eseguibile,
+1. Installa AAP con il setup (vedi sopra), oppure pubblicalo in una cartella stabile (la registrazione memorizza il percorso dell'eseguibile,
    e `bin\Debug` cambia a ogni compilazione):
    ```bash
    dotnet publish src/CdWave.Player -c Release -o "C:\Users\<utente>\AppData\Local\Programs\AAP"
@@ -112,6 +121,17 @@ Le tracce CD in memoria occupano al massimo un quarto della RAM (tra 300 MB e 1,
 Il programma gira in **istanza singola**: con la finestra già aperta, un CD inserito o un doppio click su un file
 vengono aperti nella finestra esistente.
 
+
+## Pubblicare una nuova versione
+
+Installer e aggiornamenti sono fatti con [Velopack](https://velopack.io); li crea la GitHub Action `.github/workflows/release.yml`.
+
+1. (facoltativo) scrivi le note in `release-notes/v1.2.3.md`;
+2. aggiorna `<Version>` in `src/CdWave.Player/CdWave.Player.csproj` (serve solo per le build locali: la Action usa quella del tag);
+3. `git commit` e poi `git tag v1.2.3` e `git push origin main v1.2.3`.
+
+La Action compila, crea `AdvancedAudioPlayer-win-Setup.exe`, il pacchetto portable e i pacchetti di aggiornamento (anche "delta",
+con le sole differenze rispetto alla versione precedente) e pubblica la release. Le copie installate la trovano al successivo avvio.
 
 ## Prossimi passi
 

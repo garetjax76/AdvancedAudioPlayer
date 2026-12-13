@@ -165,6 +165,9 @@
                 <MenuItem Header="_Integrazione con Windows…" Click="WindowsIntegration_Click" />
             </MenuItem>
             <MenuItem Header="_?" Style="{StaticResource TopMenuItem}">
+                <MenuItem Header="Controlla _aggiornamenti…" Click="CheckUpdates_Click" />
+                <MenuItem Header="_Pagina del progetto su GitHub" Click="ProjectPage_Click" />
+                <Separator />
                 <MenuItem Header="_Informazioni su AAP" Click="About_Click" />
             </MenuItem>
         </Menu>
@@ -227,6 +230,15 @@
                 </ToggleButton>
                 <ToggleButton x:Name="ChannelsButton" Style="{StaticResource ToolButton}" Content="Canali separati" Click="ChannelsButton_Click"
                               ToolTip="Un riquadro per canale (sinistro/destro) invece di una forma d'onda sola" />
+
+                <!-- Compare solo quando su GitHub c'è una versione più nuova -->
+                <Button x:Name="UpdateButton" Style="{StaticResource ToolButton}" Visibility="Collapsed" Margin="14,0,0,0"
+                        Background="#1E6B45" Click="UpdateButton_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE896;" Margin="0,0,6,0" />
+                        <TextBlock x:Name="UpdateText" Text="Aggiorna" />
+                    </StackPanel>
+                </Button>
             </WrapPanel>
         </Border>
 
