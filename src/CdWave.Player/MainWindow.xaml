@@ -273,33 +273,40 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Intestazione su una riga: titolo a sinistra, attributi allineati a destra.
+                <!-- Intestazione: a sinistra titolo e, sotto, artista, album, traccia e genere;
+                     a destra le proprietà su due righe (formato; frequenza, canali e durata).
                      Il percorso del file è nel tooltip del titolo. -->
-                <DockPanel x:Name="HeaderPanel" Margin="12,10,12,6" LastChildFill="True" SizeChanged="HeaderPanel_SizeChanged">
-                    <WrapPanel x:Name="AttributesPanel" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,2,0,0">
-                        <WrapPanel x:Name="TagsPanel" Visibility="Collapsed">
-                            <StackPanel x:Name="ArtistTag" Orientation="Horizontal" Margin="0,2,16,2">
+                <Grid x:Name="HeaderPanel" Margin="12,10,12,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock x:Name="TitleText" Text="Nessun brano" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <WrapPanel x:Name="TagsPanel" Margin="0,4,0,0" Visibility="Collapsed">
+                            <StackPanel x:Name="ArtistTag" Orientation="Horizontal" Margin="0,0,16,0">
                                 <TextBlock Text="&#xE720;" Style="{StaticResource TagIcon}" ToolTip="Artista" />
-                                <TextBlock x:Name="ArtistText" Foreground="#CCCCCC" VerticalAlignment="Center" MaxWidth="240" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="ArtistText" Foreground="#CCCCCC" VerticalAlignment="Center" />
                             </StackPanel>
-                            <StackPanel x:Name="AlbumTag" Orientation="Horizontal" Margin="0,2,16,2">
+                            <StackPanel x:Name="AlbumTag" Orientation="Horizontal" Margin="0,0,16,0">
                                 <TextBlock Text="&#xE93C;" Style="{StaticResource TagIcon}" ToolTip="Album" />
-                                <TextBlock x:Name="AlbumText" Foreground="#CCCCCC" VerticalAlignment="Center" MaxWidth="240" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="AlbumText" Foreground="#CCCCCC" VerticalAlignment="Center" />
                             </StackPanel>
-                            <StackPanel x:Name="TrackTag" Orientation="Horizontal" Margin="0,2,16,2">
+                            <StackPanel x:Name="TrackTag" Orientation="Horizontal" Margin="0,0,16,0">
                                 <TextBlock Text="#" Foreground="#7DEBA8" FontWeight="SemiBold" Margin="0,0,6,0" VerticalAlignment="Center" ToolTip="Traccia" />
                                 <TextBlock x:Name="TrackText" Foreground="#CCCCCC" VerticalAlignment="Center" />
                             </StackPanel>
-                            <StackPanel x:Name="GenreTag" Orientation="Horizontal" Margin="0,2,16,2">
+                            <StackPanel x:Name="GenreTag" Orientation="Horizontal">
                                 <TextBlock Text="&#xE8D6;" Style="{StaticResource TagIcon}" ToolTip="Genere" />
-                                <TextBlock x:Name="GenreText" Foreground="#CCCCCC" VerticalAlignment="Center" MaxWidth="160" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="GenreText" Foreground="#CCCCCC" VerticalAlignment="Center" />
                             </StackPanel>
                         </WrapPanel>
-                        <TextBlock x:Name="InfoText" Foreground="#888888" VerticalAlignment="Center" Margin="0,2,0,2" />
-                    </WrapPanel>
-                    <TextBlock x:Name="TitleText" Text="Nessun brano" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center" />
-                </DockPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="20,3,0,0" VerticalAlignment="Top">
+                        <TextBlock x:Name="FormatText" Foreground="#CCCCCC" HorizontalAlignment="Right" ToolTip="Formato" />
+                        <TextBlock x:Name="InfoText" Foreground="#888888" HorizontalAlignment="Right" Margin="0,3,0,0" />
+                    </StackPanel>
+                </Grid>
 
                 <Grid Grid.Row="1" Margin="12,6,12,4">
                     <local:WaveformView x:Name="WaveView" />

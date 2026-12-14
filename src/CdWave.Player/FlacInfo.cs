@@ -9,10 +9,18 @@ namespace CdWave.Player;
 /// </summary>
 public static class FlacInfo
 {
-    public static bool TryReadTotalFrames(string path, out long frames, out int sampleRate)
+    public static bool TryReadTotalFrames(string path, out long frames, out int sampleRate) =>
+        TryReadStreamInfo(path, out frames, out sampleRate, out _) && frames > 0;
+
+    /// <summary>Bit per campione dichiarati nello STREAMINFO (es. 16 o 24).</summary>
+    public static int? ReadBitsPerSample(string path) =>
+        TryReadStreamInfo(path, out _, out _, out int bits) && bits > 0 ? bits : null;
+
+    private static bool TryReadStreamInfo(string path, out long frames, out int sampleRate, out int bitsPerSample)
     {
         frames = 0;
         sampleRate = 0;
+        bitsPerSample = 0;
         try
         {
             using var stream = File.OpenRead(path);
@@ -24,8 +32,9 @@ public static class FlacInfo
 
             var info = header[8..];
             sampleRate = (info[10] << 12) | (info[11] << 4) | (info[12] >> 4);
+            bitsPerSample = (((info[12] & 0x01) << 4) | (info[13] >> 4)) + 1;
             frames = ((long)(info[13] & 0x0F) << 32) | ((long)info[14] << 24) | ((long)info[15] << 16) | ((long)info[16] << 8) | info[17];
-            return frames > 0 && sampleRate > 0; // 0 = "sconosciuto" secondo le specifiche
+            return sampleRate > 0; // frames = 0 vuol dire "sconosciuto" secondo le specifiche
         }
         catch (Exception)
         {

@@ -119,6 +119,44 @@ public static class ShellInfo
         }
     }
 
+    // Proprietà audio di Windows (propkey.h): PKEY_Audio_EncodingBitrate (4) e PKEY_Audio_SampleSize (6)
+    private static readonly Guid AudioFormat = new("64440490-4C8B-11D1-8B70-080036B11A03");
+
+    /// <summary>Bitrate (bit/s) e bit per campione dichiarati dal file, come le colonne di Esplora risorse; null se mancano.</summary>
+    public static (uint? BitsPerSecond, uint? BitsPerSample) GetAudioFormat(string path)
+    {
+        IPropertyStore? store = null;
+        try
+        {
+            var iid = typeof(IPropertyStore).GUID;
+            SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, 0, ref iid, out store);
+            return (ReadUInt32(store, AudioFormat, 4), ReadUInt32(store, AudioFormat, 6));
+        }
+        catch (Exception)
+        {
+            return (null, null);
+        }
+        finally
+        {
+            if (store is not null)
+                Marshal.ReleaseComObject(store);
+        }
+    }
+
+    private static uint? ReadUInt32(IPropertyStore store, Guid format, uint id)
+    {
+        var key = new PROPERTYKEY { fmtid = format, pid = id };
+        store.GetValue(ref key, out var value);
+        try
+        {
+            return value.vt == VT_UI4 && (uint)value.uhVal > 0 ? (uint)value.uhVal : null;
+        }
+        finally
+        {
+            PropVariantClear(ref value);
+        }
+    }
+
     // Chiavi delle proprietà musicali di Windows (propkey.h)
     private static readonly Guid MusicFormat = new("56A3372E-CE9C-11D2-9F0E-006097C686F6");
     private static readonly Guid SummaryFormat = new("F29F85E0-4FF9-1068-AB91-08002B27B3D9");

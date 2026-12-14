@@ -18,6 +18,7 @@ internal static class ShellNative
     public const uint SEE_MASK_INVOKEIDLIST = 0x0000000C;
     public const int SW_SHOW = 5;
 
+    public const ushort VT_UI4 = 19;
     public const ushort VT_UI8 = 21;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

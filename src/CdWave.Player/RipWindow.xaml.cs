@@ -17,26 +17,21 @@ public partial class RipWindow : Window
         this.folder = folder;
     }
 
-    /// <summary>Chiede la cartella e rippa tutte le tracce audio del disco.</summary>
+    /// <summary>Fa scegliere tracce e cartella, poi rippa quelle tracce mostrando l'avanzamento.</summary>
     public static void Start(Window owner, CdLibrary library, CdDrive drive)
     {
-        var tracks = drive.Tracks.Where(t => t.IsAudio).ToList();
-        if (tracks.Count == 0)
+        if (!drive.Tracks.Any(t => t.IsAudio))
         {
             MessageBox.Show(owner, "Il disco non contiene tracce audio.", AppInfo.Name, MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        string suggested = CdRipper.SuggestFolder(drive);
-        var dialog = new Microsoft.Win32.OpenFolderDialog
-        {
-            Title = "Cartella in cui salvare le tracce (verrà creata una sottocartella per il CD)",
-            InitialDirectory = System.IO.Path.GetDirectoryName(suggested),
-        };
-        if (dialog.ShowDialog(owner) != true)
+        var chooser = new RipTracksWindow(drive) { Owner = owner };
+        if (chooser.ShowDialog() != true)
             return;
 
-        string folder = System.IO.Path.Combine(dialog.FolderName, System.IO.Path.GetFileName(suggested));
+        var tracks = chooser.SelectedTracks;
+        string folder = chooser.Folder;
         var window = new RipWindow(folder) { Owner = owner };
         window.HeaderText.Text = drive.CdText?.AlbumTitle is { } album
             ? $"{album}{(drive.CdText.AlbumPerformer is { } artist ? " — " + artist : "")}"
