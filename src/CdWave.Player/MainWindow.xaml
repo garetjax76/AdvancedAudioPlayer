@@ -10,6 +10,14 @@
         AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop"
         PreviewKeyDown="Window_PreviewKeyDown" PreviewTextInput="Window_PreviewTextInput">
     <Window.Resources>
+        <Style x:Key="SelectionTime" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Foreground" Value="#FFC42E" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="MinWidth" Value="72" />
+            <Setter Property="Margin" Value="6,0,8,0" />
+        </Style>
         <!-- Voci dei sottomenu: testo scuro (i menu a tendina di Windows hanno lo sfondo chiaro) -->
         <Style TargetType="MenuItem">
             <Setter Property="Foreground" Value="#1E1E1E" />
@@ -356,6 +364,15 @@
                                    Foreground="#AAAAAA" FontFamily="Consolas" Cursor="Hand" MouseLeftButtonDown="SpeedReset" />
                     </StackPanel>
                     <TextBlock x:Name="TimeText" FontFamily="Consolas" FontSize="16" VerticalAlignment="Center" Margin="14,0,0,4" />
+                    <!-- Selezione: sempre presente (trattini se non c'è), così selezionando la riga non cambia larghezza -->
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,4" ToolTip="Selezione: inizio, fine e durata">
+                        <TextBlock Text="Inizio" Foreground="#888888" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SelStartText" Style="{StaticResource SelectionTime}" />
+                        <TextBlock Text="Fine" Foreground="#888888" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SelEndText" Style="{StaticResource SelectionTime}" />
+                        <TextBlock Text="Durata" Foreground="#888888" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SelLengthText" Style="{StaticResource SelectionTime}" />
+                    </StackPanel>
                     <!-- Avanzamento (decodifica, lettura CD, errori di lettura) e messaggi temporanei: compaiono solo quando servono -->
                     <TextBlock x:Name="LoadText" Foreground="#7DEBA8" VerticalAlignment="Center" Margin="14,0,0,4" />
                     <TextBlock x:Name="StatusText" Foreground="#AAAAAA" VerticalAlignment="Center" Margin="14,0,0,4"

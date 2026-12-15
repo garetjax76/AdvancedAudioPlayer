@@ -10,6 +10,7 @@ namespace CdWave.Player;
 /// <list type="bullet">
 /// <item>Click: cursore + seek (dentro la selezione la selezione resta). Trascinamento: nuova selezione (Shift+click la estende).</item>
 /// <item>Trascinamento dentro la selezione: sposta la selezione (non l'audio).</item>
+/// <item>Barre gialle ai bordi della selezione: trascina = allarga o restringe la selezione.</item>
 /// <item>Barra in alto di una clip: trascina = sposta la clip (senza sovrapporla); click = seleziona la clip.</item>
 /// <item>Bordi di una clip: trascina = accorcia o riallarga (recuperando l'audio nascosto).</item>
 /// <item>Strumento mano: trascinando si sposta solo la vista. Ctrl+rotellina: zoom; rotellina: scorre.</item>
@@ -47,7 +48,6 @@ public sealed class WaveformView : FrameworkElement
     private static readonly Brush PlayedBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x2E, 0xCC, 0x71)));
     private static readonly Brush SelectionBrush = Frozen(new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)));
     private static readonly Brush LoopSelectionBrush = Frozen(new SolidColorBrush(Color.FromArgb(0x50, 0x2E, 0xCC, 0x71)));
-    private static readonly Pen SelectionEdgePen = Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF))), 1));
     private static readonly Brush CursorBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0xC4, 0x2E))); // ambra
     private static readonly Brush PlayheadBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x38, 0xC8, 0xFF))); // azzurro
 
@@ -95,6 +95,7 @@ public sealed class WaveformView : FrameworkElement
         None,
         Select,
         MoveSelection,
+        ResizeSelection,
         MoveClip,
         TrimStart,
         TrimEnd,
@@ -330,8 +331,6 @@ public sealed class WaveformView : FrameworkElement
         {
             var selection = SpanRect(selStart, selEnd, size);
             dc.DrawRectangle(loopEnabled ? LoopSelectionBrush : SelectionBrush, null, selection);
-            dc.DrawLine(SelectionEdgePen, new Point(selection.Left, 0), new Point(selection.Left, size.Height));
-            dc.DrawLine(SelectionEdgePen, new Point(selection.Right, 0), new Point(selection.Right, size.Height));
         }
 
         var key = (layout, layout.PeakVersion, size, viewStart, viewLength, separateChannels);
@@ -349,18 +348,18 @@ public sealed class WaveformView : FrameworkElement
         dc.DrawGeometry(WaveBrush, null, geometry);
         dc.Pop();
 
-        // Cursore (ambra) e barra di riproduzione (azzurra): 1 pixel,
+        // Cursore e bordi della selezione (ambra) e barra di riproduzione (azzurra): 1 pixel, sopra la forma d'onda,
         // in colori che non compaiono altrove (forma d'onda bianca/verde, divisioni rosa).
         // Restano dentro la cornice arrotondata delle clip: niente linee nella fascia dei triangoli
         // né fuori dagli angoli, e a fine brano la linea sta sull'ultimo pixel invece che oltre il bordo.
         dc.PushClip(Rounded(new Rect(0, MarkerStrip, size.Width, Math.Max(1, size.Height - MarkerStrip)), CornerRadius, CornerRadius));
-        double cursorX = FrameToX(cursorFrame);
-        if (cursorX >= -0.5 && cursorX <= size.Width + 0.5)
-            DrawVerticalLine(dc, CursorBrush, cursorX, size);
-
-        double headX = FrameToX(playFrame);
-        if (headX >= -0.5 && headX <= size.Width + 0.5)
-            DrawVerticalLine(dc, PlayheadBrush, headX, size);
+        if (HasSelection)
+        {
+            DrawFrameLine(dc, CursorBrush, selStart, size);
+            DrawFrameLine(dc, CursorBrush, selEnd, size);
+        }
+        DrawFrameLine(dc, CursorBrush, cursorFrame, size);
+        DrawFrameLine(dc, PlayheadBrush, playFrame, size);
         dc.Pop();
 
         // Punti di divisione tra clip attaccate: sopra a tutto (anche al cursore), così si vedono sempre.
@@ -374,6 +373,14 @@ public sealed class WaveformView : FrameworkElement
             dc.DrawLine(SplitPen, new Point(x, HeaderBottom), new Point(x, size.Height));
             dc.DrawGeometry(SplitBrush, null, SplitMarker(x));
         }
+    }
+
+    /// <summary>Linea verticale su un frame, solo se è nella parte visibile.</summary>
+    private void DrawFrameLine(DrawingContext dc, Brush brush, long frame, Size size)
+    {
+        double x = FrameToX(frame);
+        if (x >= -0.5 && x <= size.Width + 0.5)
+            DrawVerticalLine(dc, brush, x, size);
     }
 
     /// <summary>Linea verticale di 1 pixel, dall'alto delle clip in giù, sempre dentro il controllo.</summary>
@@ -603,6 +610,24 @@ public sealed class WaveformView : FrameworkElement
         return (DragMode.None, -1);
     }
 
+    /// <summary>
+    /// Bordo della selezione sotto il mouse (true = inizio, false = fine), o null. Sulla forma d'onda vince sui bordi
+    /// delle clip, che spesso coincidono (click sulla barra = clip selezionata) e si afferrano comunque dalla barra in alto.
+    /// </summary>
+    private bool? SelectionEdgeAt(Point p, DragMode clipHit)
+    {
+        if (!HasSelection || (p.Y <= HeaderBottom && clipHit != DragMode.None))
+            return null;
+
+        double x1 = FrameToX(selStart), x2 = FrameToX(selEnd);
+        double inside = Math.Min(EdgeGrip, (x2 - x1) / 4); // selezione stretta: al centro resta posto per spostarla
+        if (p.X >= x1 - EdgeGrip && p.X <= x1 + inside)
+            return true;
+        if (p.X >= x2 - inside && p.X <= x2 + EdgeGrip)
+            return false;
+        return null;
+    }
+
     // ================================================================ mouse
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -634,7 +659,14 @@ public sealed class WaveformView : FrameworkElement
         var (hit, index) = HitTest(p);
         var layout = timeline.Layout;
 
-        if (hit != DragMode.None)
+        if (!shift && SelectionEdgeAt(p, hit) is { } atStart)
+        {
+            drag = DragMode.ResizeSelection;
+            anchor = atStart ? selEnd : selStart; // l'altro bordo resta fermo
+            downFrame = atStart ? selStart : selEnd;
+            grabOffset = XToFrameRaw(p.X) - downFrame;
+        }
+        else if (hit != DragMode.None)
         {
             var clip = layout.Clips[index];
             if (hit == DragMode.MoveClip && e.ClickCount == 2)
@@ -697,6 +729,9 @@ public sealed class WaveformView : FrameworkElement
                 SetSelection(anchor, frame);
                 cursorFrame = Math.Min(anchor, frame);
                 break;
+            case DragMode.ResizeSelection:
+                SetSelection(anchor, raw - grabOffset); // oltre l'altro bordo la selezione si rovescia
+                break;
             case DragMode.MoveSelection:
                 // Si sposta solo la selezione (stessa lunghezza), non l'audio.
                 long length = selEnd - selStart;
@@ -755,7 +790,7 @@ public sealed class WaveformView : FrameworkElement
             else
             {
                 // Click: il cursore va qui. Dentro la selezione la selezione resta; fuori la si toglie.
-                if (mode != DragMode.MoveSelection)
+                if (mode is not (DragMode.MoveSelection or DragMode.ResizeSelection))
                     ClearSelection();
                 CursorFrame = downFrame;
                 SeekRequested?.Invoke(downFrame);
@@ -793,6 +828,7 @@ public sealed class WaveformView : FrameworkElement
         long frame = XToFrame(p.X);
         Cursor = hit switch
         {
+            _ when SelectionEdgeAt(p, hit) is not null => Cursors.SizeWE,
             DragMode.TrimStart or DragMode.TrimEnd or DragMode.MoveSplit => Cursors.SizeWE,
             DragMode.MoveClip => Cursors.SizeAll,
             _ when HasSelection && frame >= selStart && frame <= selEnd => Cursors.ScrollWE,

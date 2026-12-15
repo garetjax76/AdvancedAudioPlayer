@@ -575,6 +575,7 @@ public partial class MainWindow : Window
 
         var tl = timeline;
         TimeText.Text = tl is null ? "" : $"{FormatFrames(frame, tl.SampleRate)} / {FormatFrames(tl.FrameCount, tl.SampleRate)}";
+        UpdateSelectionTimes(tl);
         PlayButton.Opacity = player.IsPlaying ? 1 : 0.75;
         PauseButton.Opacity = player.IsPlaying ? 0.75 : 1;
 
@@ -590,6 +591,15 @@ public partial class MainWindow : Window
             _ => cdMemory.TrimStart(' ', '·'),
         };
 
+    }
+
+    /// <summary>Inizio, fine e durata della selezione accanto al tempo di riproduzione.</summary>
+    private void UpdateSelectionTimes(EditTimeline? tl)
+    {
+        bool has = tl is not null && WaveView.HasSelection;
+        SelStartText.Text = has ? FormatFrames(WaveView.SelectionStart, tl!.SampleRate) : "–";
+        SelEndText.Text = has ? FormatFrames(WaveView.SelectionEnd, tl!.SampleRate) : "–";
+        SelLengthText.Text = has ? FormatFrames(WaveView.SelectionEnd - WaveView.SelectionStart, tl!.SampleRate) : "–";
     }
 
     // ================================================================ modifiche
