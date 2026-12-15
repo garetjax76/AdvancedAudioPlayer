@@ -90,11 +90,10 @@ public partial class MainWindow : Window
         WaveView.SeekRequested += frame => player.SeekFrame(frame);
         WaveView.ClipEditRequested += OnClipEditRequested;
         player.TrackEnded += OnTrackEnded;
-        player.DeviceChanged += name => StatusText.Text = $"Uscita audio: {name}";
 
         timer.Tick += (_, _) => Tick();
         timer.Start();
-        // I messaggi accanto al tempo spariscono da soli dopo qualche secondo.
+        // Accanto al tempo solo errori ed esiti (salvataggio, aggiornamenti), mai spiegazioni: spariscono da soli.
         var statusClear = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         statusClear.Tick += (_, _) =>
         {
@@ -499,8 +498,6 @@ public partial class MainWindow : Window
         {
             if (Playlist.Adjacent(playlistItem, direction, wrap: Playlist.Repeat == RepeatMode.All) is { } item)
                 _ = PlayPlaylistItemAsync(item);
-            else
-                StatusText.Text = direction > 0 ? "Fine della playlist." : "Inizio della playlist.";
             return;
         }
 
@@ -510,8 +507,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!Browser.SelectAdjacentAudio(loaded?.Key, direction))
-            StatusText.Text = direction > 0 ? "Nessun brano successivo in questa cartella." : "Nessun brano precedente in questa cartella.";
+        Browser.SelectAdjacentAudio(loaded?.Key, direction);
     }
 
     /// <summary>Sposta la barra di riproduzione (non il cursore, che si sposta solo con il mouse).</summary>
@@ -556,9 +552,6 @@ public partial class MainWindow : Window
     {
         AbButton.IsChecked = AbButton.IsChecked != true;
         UpdateLoop();
-        StatusText.Text = AbButton.IsChecked == true
-            ? WaveView.HasSelection ? "A-B attivo: si ripete la selezione." : "A-B attivo: seleziona la zona da ripetere."
-            : "A-B disattivato.";
     }
 
     // ---------------------------------------------------------------- timer
@@ -614,10 +607,7 @@ public partial class MainWindow : Window
         try
         {
             if (!tl.Layout.IsRangeLoaded(start, end))
-            {
-                StatusText.Text = "Attendo la lettura della selezione…";
                 await tl.Layout.WaitUntilLoadedAsync(start, end, cts.Token);
-            }
 
             if (tl != timeline)
                 return;
@@ -628,8 +618,6 @@ public partial class MainWindow : Window
                 tl.Delete(start, end);
                 AfterEdit(start, start);
             }
-
-            StatusText.Text = $"{(cut ? "Tagliati" : "Copiati")} {FormatSeconds(end - start, tl.SampleRate)}";
         }
         catch (OperationCanceledException)
         {
@@ -661,7 +649,7 @@ public partial class MainWindow : Window
         if (!tl.IsCompatible(clip))
         {
             StatusText.Text = $"Formato diverso: appunti {clip.SampleRate} Hz / {clip.Channels} ch, " +
-                              $"brano {tl.SampleRate} Hz / {tl.Channels} ch (serve un resampler: non ancora fatto)";
+                              $"brano {tl.SampleRate} Hz / {tl.Channels} ch";
             return;
         }
 
@@ -691,9 +679,7 @@ public partial class MainWindow : Window
             ? [WaveView.SelectionStart, WaveView.SelectionEnd]
             : [player.PlayFrame];
 
-        StatusText.Text = tl.Split(points)
-            ? $"Diviso: ora {tl.Layout.Clips.Length} clip. Trascina il triangolo rosa per spostare il punto di divisione, la barra di una clip per spostarla, i bordi per accorciarla."
-            : "Niente da dividere: il punto deve essere dentro una clip (non su un bordo).";
+        tl.Split(points);
         WaveView.RefreshIfDirty();
     }
 
@@ -702,13 +688,10 @@ public partial class MainWindow : Window
         if (timeline is not { } tl || busy)
             return;
 
-        bool joined = WaveView.HasSelection
-            ? tl.Join(WaveView.SelectionStart, WaveView.SelectionEnd)
-            : tl.Join(0, tl.FrameCount);
-
-        StatusText.Text = joined
-            ? $"Unito: ora {tl.Layout.Clips.Length} clip (gli spazi vuoti sono diventati silenzio)."
-            : WaveView.HasSelection ? "Niente da unire: la selezione deve toccare almeno due clip." : "Niente da unire: c'è una sola clip.";
+        if (WaveView.HasSelection)
+            tl.Join(WaveView.SelectionStart, WaveView.SelectionEnd);
+        else
+            tl.Join(0, tl.FrameCount);
         WaveView.RefreshIfDirty();
     }
 
@@ -822,19 +805,15 @@ public partial class MainWindow : Window
         try
         {
             if (!layout.IsRangeLoaded(0, layout.Length))
-            {
-                StatusText.Text = "Salvataggio: attendo la lettura completa…";
                 await layout.WaitUntilLoadedAsync(0, layout.Length, cts.Token);
-            }
 
-            StatusText.Text = $"Salvataggio in {format.Label}…";
             string target = path;
             var chosen = format;
             await Task.Run(() => AudioSaver.Save(layout, tl.SampleRate, tl.Channels, target, chosen, cts.Token));
             tl.MarkSaved(layout);
             savePath = path;
             saveFormat = format;
-            StatusText.Text = $"Salvato ({format.Label}): {path}";
+            StatusText.Text = $"Salvato: {Path.GetFileName(path)}";
             if (Path.GetDirectoryName(path) is { } folder)
                 _ = Browser.RefreshFolderAsync(folder);
         }
@@ -978,9 +957,6 @@ public partial class MainWindow : Window
     {
         LockButton.IsChecked = on;
         WaveView.LockToSelection = on;
-        StatusText.Text = on
-            ? WaveView.HasSelection ? "Vista bloccata sulla selezione." : "Vista bloccata: seleziona una zona per fissarla."
-            : "La vista torna a seguire la riproduzione.";
     }
 
     private void HandButton_Click(object sender, RoutedEventArgs e) => SetHand(HandButton.IsChecked == true);
@@ -1092,8 +1068,6 @@ public partial class MainWindow : Window
 
         try
         {
-            if (!silent)
-                StatusText.Text = "Controllo degli aggiornamenti…";
             var update = await AppUpdater.CheckAsync();
             pendingUpdate = update;
             if (update is null)
@@ -1108,7 +1082,6 @@ public partial class MainWindow : Window
             UpdateText.Text = $"Aggiorna a {version}";
             UpdateButton.ToolTip = $"È disponibile AAP {version} (in uso: {AppUpdater.CurrentVersion}). Click per scaricarlo e riavviare.";
             UpdateButton.Visibility = Visibility.Visible;
-            StatusText.Text = $"È disponibile AAP {version}: pulsante verde in alto per aggiornare.";
         }
         catch (Exception ex)
         {
@@ -1129,10 +1102,8 @@ public partial class MainWindow : Window
             await AppUpdater.DownloadAsync(update, percent => Dispatcher.InvokeAsync(() =>
             {
                 UpdateText.Text = $"Scarico… {percent}%";
-                StatusText.Text = $"Scarico AAP {update.TargetFullRelease.Version}: {percent}%";
             }));
 
-            StatusText.Text = "Installo l'aggiornamento e riavvio…";
             SaveState();
             player.Pause();
             AppUpdater.ApplyAndRestart(update); // chiude il programma e lo riapre aggiornato
@@ -1313,8 +1284,6 @@ public partial class MainWindow : Window
         var t = TimeSpan.FromSeconds(frames / (double)sampleRate);
         return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss\.fff") : t.ToString(@"m\:ss\.fff");
     }
-
-    private static string FormatSeconds(long frames, int sampleRate) => $"{frames / (double)sampleRate:0.000} s";
 
     private static T Frozen<T>(T freezable) where T : Freezable
     {

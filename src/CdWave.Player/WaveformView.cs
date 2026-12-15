@@ -12,7 +12,8 @@ namespace CdWave.Player;
 /// <item>Trascinamento dentro la selezione: sposta la selezione (non l'audio).</item>
 /// <item>Barre gialle ai bordi della selezione: trascina = allarga o restringe la selezione.</item>
 /// <item>Barra in alto di una clip: trascina = sposta la clip (senza sovrapporla); click = seleziona la clip.</item>
-/// <item>Bordi di una clip: trascina = accorcia o riallarga (recuperando l'audio nascosto).</item>
+/// <item>Bordi di una clip: trascina = accorcia o riallarga (recuperando l'audio nascosto). Sulla riga di una divisione
+/// conta da che parte è il mouse: appena a sinistra si prende la clip di sinistra, appena a destra quella di destra.</item>
 /// <item>Strumento mano: trascinando si sposta solo la vista. Ctrl+rotellina: zoom; rotellina: scorre.</item>
 /// <item>Vista bloccata sulla selezione: non segue la riproduzione e lo zoom si centra sulla selezione.</item>
 /// </list>
@@ -42,7 +43,6 @@ public sealed class WaveformView : FrameworkElement
     private static readonly Brush HeaderActiveBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x2E, 0x7D, 0x52)));
     private static readonly Brush LabelBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xE8, 0xF5, 0xEC)));
     private static readonly Brush SplitBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0x5C, 0x7A)));
-    private static readonly Pen SplitPen = Frozen(new Pen(SplitBrush, 2) { DashStyle = Frozen(new DashStyle([3, 2.5], 0)) });
     private static readonly Typeface LabelFont = new("Segoe UI");
     private static readonly Brush WaveBrush = Frozen(new SolidColorBrush(Color.FromRgb(0xE6, 0xEA, 0xEE)));
     private static readonly Brush PlayedBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x2E, 0xCC, 0x71)));
@@ -308,23 +308,32 @@ public sealed class WaveformView : FrameworkElement
             var rect = SpanRect(clip.Position, clip.End, size);
             if (rect.Right <= 0 || rect.Left >= size.Width)
                 continue;
-            if (rect.Width > 16)
-            {
-                // Stacco scuro tra una clip e l'altra, ma non all'inizio e alla fine del brano:
-                // lì il bordo della clip coincide con quello della forma d'onda (e con il cursore a inizio/fine).
-                double left = clip.Position > 0 ? 3 : 0;
-                double right = clip.End < layout.Length ? 3 : 0;
-                rect = new Rect(rect.X + left, rect.Y, rect.Width - left - right, rect.Height);
-            }
             double radius = Math.Min(CornerRadius, rect.Width / 2);
 
-            dc.DrawGeometry(ClipBrush, ClipPen, Rounded(new Rect(rect.X + 0.5, MarkerStrip + 0.5, Math.Max(1, rect.Width - 1), Math.Max(1, size.Height - MarkerStrip - 1)), radius, radius));
+            // Dove due clip si toccano (divisione) non c'è stacco: il riquadro prosegue oltre la riga e viene tagliato
+            // lì, così da quel lato non restano né angoli arrotondati né bordo, solo la riga sottile.
+            double left = rect.Left, right = rect.Right;
+            double outerLeft = left, outerRight = right;
+            if (IsSplit(layout, i - 1))
+            {
+                left = Math.Clamp(Math.Floor(FrameToX(clip.Position)), 0, size.Width);
+                outerLeft = left - CornerRadius - 1;
+            }
+            if (IsSplit(layout, i))
+            {
+                right = Math.Clamp(Math.Floor(FrameToX(clip.End)), left, size.Width);
+                outerRight = right + CornerRadius + 1;
+            }
+
+            dc.PushClip(new RectangleGeometry(new Rect(left, 0, right - left, size.Height)));
+            double outerWidth = Math.Max(1, outerRight - outerLeft - 1);
+            dc.DrawGeometry(ClipBrush, ClipPen, Rounded(new Rect(outerLeft + 0.5, MarkerStrip + 0.5, outerWidth, Math.Max(1, size.Height - MarkerStrip - 1)), radius, radius));
             bool hovered = i == hoverClip && !(IsClipDrag && dragged);
             var headerBrush = hovered ? HeaderActiveBrush : i % 2 == 0 ? HeaderBrush : HeaderAltBrush;
-            var headerRect = new Rect(rect.X + 0.5, MarkerStrip + 0.5, Math.Max(1, rect.Width - 1), HeaderHeight);
-            dc.DrawGeometry(headerBrush, null, Rounded(headerRect, radius, 0));
+            dc.DrawGeometry(headerBrush, null, Rounded(new Rect(outerLeft + 0.5, MarkerStrip + 0.5, outerWidth, HeaderHeight), radius, 0));
             if (layout.Clips.Length > 1)
-                DrawClipLabel(dc, headerRect, $"{i + 1}  ·  {FormatLength(clip.Length)}", $"{i + 1}", pixelsPerDip);
+                DrawClipLabel(dc, new Rect(left, MarkerStrip + 0.5, right - left, HeaderHeight), $"{i + 1}  ·  {FormatLength(clip.Length)}", $"{i + 1}", pixelsPerDip);
+            dc.Pop();
         }
 
         if (HasSelection)
@@ -365,13 +374,13 @@ public sealed class WaveformView : FrameworkElement
         // Punti di divisione tra clip attaccate: sopra a tutto (anche al cursore), così si vedono sempre.
         for (int i = 1; i < layout.Clips.Length; i++)
         {
-            if (layout.Clips[i - 1].End != layout.Clips[i].Position)
+            if (!IsSplit(layout, i - 1))
                 continue; // tra clip separate da silenzio il confine si vede già
             double x = FrameToX(layout.Clips[i].Position);
             if (x < -6 || x > size.Width + 6)
                 continue;
-            dc.DrawLine(SplitPen, new Point(x, HeaderBottom), new Point(x, size.Height));
-            dc.DrawGeometry(SplitBrush, null, SplitMarker(x));
+            DrawFrameLine(dc, SplitBrush, layout.Clips[i].Position, size); // sottile come il cursore
+            dc.DrawGeometry(SplitBrush, null, SplitMarker(Math.Floor(x) + 0.5));
         }
     }
 
@@ -575,6 +584,34 @@ public sealed class WaveformView : FrameworkElement
 
     private long XToFrame(double x) => Math.Clamp(XToFrameRaw(x), 0, FrameCount);
 
+    /// <summary>La clip <paramref name="left"/> e la successiva sono attaccate (tra loro c'è un punto di divisione)?</summary>
+    private static bool IsSplit(TimelineLayout layout, int left) =>
+        left >= 0 && left + 1 < layout.Clips.Length && layout.Clips[left].End == layout.Clips[left + 1].Position;
+
+    /// <summary>
+    /// Riga di una divisione sotto il mouse: dice quale clip si ridimensiona, secondo il lato della riga disegnata
+    /// su cui sta il puntatore. Null se lì non ce n'è, o se la clip da quel lato è troppo stretta per prenderne il bordo.
+    /// </summary>
+    private (DragMode Mode, int Clip)? SplitEdgeAt(TimelineLayout layout, Point p)
+    {
+        for (int i = 0; i + 1 < layout.Clips.Length; i++)
+        {
+            if (!IsSplit(layout, i))
+                continue;
+            double fromLine = p.X - (Math.Floor(FrameToX(layout.Clips[i].End)) + 0.5);
+            if (Math.Abs(fromLine) > EdgeGrip + 0.5)
+                continue;
+            int side = fromLine > 0 ? i + 1 : i;
+            if (IsWide(layout.Clips[side]))
+                return (fromLine > 0 ? DragMode.TrimStart : DragMode.TrimEnd, side);
+        }
+
+        return null;
+    }
+
+    /// <summary>Abbastanza larga sullo schermo da distinguere i bordi dal centro.</summary>
+    private bool IsWide(Clip clip) => FrameToX(clip.End) - FrameToX(clip.Position) > EdgeGrip * 3;
+
     /// <summary>Cosa c'è sotto il mouse: bordo di una clip, la sua barra, o niente.</summary>
     private (DragMode Mode, int Clip) HitTest(Point p)
     {
@@ -586,10 +623,13 @@ public sealed class WaveformView : FrameworkElement
         {
             for (int i = 1; i < layout.Clips.Length; i++)
             {
-                if (layout.Clips[i - 1].End == layout.Clips[i].Position && Math.Abs(p.X - FrameToX(layout.Clips[i].Position)) <= 8)
+                if (IsSplit(layout, i - 1) && Math.Abs(p.X - FrameToX(layout.Clips[i].Position)) <= 8)
                     return (DragMode.MoveSplit, i - 1);
             }
         }
+
+        if (SplitEdgeAt(layout, p) is { } splitEdge)
+            return splitEdge;
 
         for (int i = 0; i < layout.Clips.Length; i++)
         {
@@ -598,7 +638,7 @@ public sealed class WaveformView : FrameworkElement
             if (p.X < x1 - 0.5 || p.X > x2 + 0.5)
                 continue;
 
-            bool wide = x2 - x1 > EdgeGrip * 3;
+            bool wide = IsWide(clip);
             if (wide && x2 - p.X <= EdgeGrip)
                 return (DragMode.TrimEnd, i);
             if (wide && p.X - x1 <= EdgeGrip)
@@ -613,10 +653,13 @@ public sealed class WaveformView : FrameworkElement
     /// <summary>
     /// Bordo della selezione sotto il mouse (true = inizio, false = fine), o null. Sulla forma d'onda vince sui bordi
     /// delle clip, che spesso coincidono (click sulla barra = clip selezionata) e si afferrano comunque dalla barra in alto.
+    /// Non sulla riga di una divisione, che copre quella gialla: lì si ridimensionano le clip.
     /// </summary>
     private bool? SelectionEdgeAt(Point p, DragMode clipHit)
     {
         if (!HasSelection || (p.Y <= HeaderBottom && clipHit != DragMode.None))
+            return null;
+        if (CurrentLayout is { } layout && SplitEdgeAt(layout, p) is not null)
             return null;
 
         double x1 = FrameToX(selStart), x2 = FrameToX(selEnd);
@@ -835,7 +878,9 @@ public sealed class WaveformView : FrameworkElement
             _ => Cursors.IBeam,
         };
 
-        int hover = hit == DragMode.MoveClip ? index : -1;
+        // Si accende la barra della clip che si sta per spostare o ridimensionare: sulla riga di una divisione dice quale.
+        bool onSelectionEdge = SelectionEdgeAt(p, hit) is not null;
+        int hover = !onSelectionEdge && hit is (DragMode.MoveClip or DragMode.TrimStart or DragMode.TrimEnd) ? index : -1;
         if (hover != hoverClip)
         {
             hoverClip = hover;

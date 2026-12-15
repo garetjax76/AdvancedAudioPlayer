@@ -373,7 +373,7 @@
                         <TextBlock Text="Durata" Foreground="#888888" VerticalAlignment="Center" />
                         <TextBlock x:Name="SelLengthText" Style="{StaticResource SelectionTime}" />
                     </StackPanel>
-                    <!-- Avanzamento (decodifica, lettura CD, errori di lettura) e messaggi temporanei: compaiono solo quando servono -->
+                    <!-- Avanzamento (decodifica, lettura CD, errori di lettura), errori ed esito del salvataggio: compaiono solo quando servono -->
                     <TextBlock x:Name="LoadText" Foreground="#7DEBA8" VerticalAlignment="Center" Margin="14,0,0,4" />
                     <TextBlock x:Name="StatusText" Foreground="#AAAAAA" VerticalAlignment="Center" Margin="14,0,0,4"
                                MaxWidth="560" TextTrimming="CharacterEllipsis" />

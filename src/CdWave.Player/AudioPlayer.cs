@@ -53,9 +53,6 @@ public sealed class AudioPlayer : IDisposable
     /// <summary>Il brano è arrivato alla fine (non per Stop o cambio brano).</summary>
     public event Action? TrackEnded;
 
-    /// <summary>L'uscita è passata a un altro dispositivo (nome del dispositivo).</summary>
-    public event Action<string>? DeviceChanged;
-
     public WaveStream? Stream { get; private set; }
 
     public double Volume
@@ -247,15 +244,6 @@ public sealed class AudioPlayer : IDisposable
         if (outputStage is null)
             return;
         ReopenOutput();
-        try
-        {
-            using var enumerator = new MMDeviceEnumerator();
-            DeviceChanged?.Invoke(enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia).FriendlyName);
-        }
-        catch (Exception)
-        {
-            DeviceChanged?.Invoke("dispositivo predefinito");
-        }
     }
 
     /// <summary>Ricrea l'uscita sul dispositivo predefinito attuale, ripartendo dal punto che si stava sentendo.</summary>

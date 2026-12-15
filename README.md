@@ -65,6 +65,7 @@ l'esportazione aspettano che la zona interessata sia stata letta.
   scelto non c'è posto va nello spazio libero più vicino (anche scavalcando un'altra clip).
 - **Accorcia / allarga**: trascina un bordo della clip. Verso l'interno nasconde audio; verso l'esterno
   lo recupera (anche quello "dall'altra parte" di una divisione), fino alla clip vicina o ai limiti del file.
+  Sulla riga di una divisione conta il lato del mouse: appena a sinistra si prende la clip sinistra, appena a destra la destra.
 - Taglia, elimina e incolla fanno scorrere ciò che segue (come prima); incollando dentro una clip
   l'audio entra nella clip, incollando nel silenzio diventa una clip nuova.
 
@@ -86,7 +87,7 @@ una traccia CD e incollare in un'altra, o in un file con lo stesso formato (freq
 | Cursore | linea ambra con triangolino in basso; si sposta solo con il click sulla forma d'onda (un click dentro la selezione la mantiene) · la barra di riproduzione è azzurra con triangolino in alto |
 | Selezione | trascina · Shift+click estende · click sulla barra di una clip = seleziona la clip · Ctrl+A tutto · Esc toglie · trascinando dentro la selezione si sposta la selezione (l'audio resta dov'è) · trascinando una delle due barre gialle ai bordi si allarga o restringe · inizio, fine e durata sono in basso accanto al tempo |
 | Dividi / unisci | Ctrl+I divide al cursore, o mentre suona nel punto esatto che si sente, o ai bordi della selezione · Ctrl+J unisce · **trascina il triangolo rosa per spostare il punto di divisione** |
-| Clip | trascina la barra in alto = sposta · trascina un bordo = accorcia/allarga (se coincide con il bordo della selezione, prendilo dalla barra in alto) |
+| Clip | trascina la barra in alto = sposta · trascina un bordo = accorcia/allarga · sulla riga di una divisione il lato del mouse decide quale clip (se il bordo coincide con quello della selezione e lì non c'è una divisione, prendilo dalla barra in alto) |
 | Modifica | pulsante "Modifica ▾" o menu Modifica: taglia (Ctrl+X), copia (Ctrl+C), incolla (Ctrl+V), elimina (Canc) · annulla/ripeti Ctrl+Z / Ctrl+Y |
 | Zoom | + (Ctrl+1) · − (Ctrl+3) · Selezione (Ctrl+E) · Tutto (Ctrl+0) · Ctrl+rotellina · rotellina scorre · lo zoom resta centrato sulla barra di riproduzione |
 | Blocca sulla selezione | pulsantino 📌 accanto a "Selezione": la vista resta sulla selezione anche mentre la barra si muove, e lo zoom agisce sulla selezione |
