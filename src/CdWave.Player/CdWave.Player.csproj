@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <Resource Include="Assets\aap.ico" />
+    <!-- Menu ? → Novità: le note delle release, incluse nel programma -->
+    <EmbeddedResource Include="..\..\release-notes\v*.md" LogicalName="release-notes/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

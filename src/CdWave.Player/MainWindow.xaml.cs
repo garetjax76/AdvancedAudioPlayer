@@ -1085,6 +1085,8 @@ public partial class MainWindow : Window
             $"\n\nPlayer ed editor audio che legge anche i CD audio.\n{AppUpdater.RepositoryUrl}\n\nAudio: NAudio (licenza MIT).",
             "Informazioni su AAP", MessageBoxButton.OK, MessageBoxImage.Information);
 
+    private void ReleaseNotes_Click(object sender, RoutedEventArgs e) => new ReleaseNotesWindow { Owner = this }.ShowDialog();
+
     private void ProjectPage_Click(object sender, RoutedEventArgs e) => ShellActions.Open(AppUpdater.RepositoryUrl);
 
     // ================================================================ aggiornamenti (Velopack + release di GitHub)

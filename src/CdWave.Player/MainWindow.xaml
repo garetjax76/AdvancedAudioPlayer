@@ -173,6 +173,7 @@
                 <MenuItem Header="_Integrazione con Windows…" Click="WindowsIntegration_Click" />
             </MenuItem>
             <MenuItem Header="_?" Style="{StaticResource TopMenuItem}">
+                <MenuItem Header="_Novità" Click="ReleaseNotes_Click" />
                 <MenuItem Header="Controlla _aggiornamenti…" Click="CheckUpdates_Click" />
                 <MenuItem Header="_Pagina del progetto su GitHub" Click="ProjectPage_Click" />
                 <Separator />

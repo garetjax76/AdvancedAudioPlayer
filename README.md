@@ -95,6 +95,7 @@ una traccia CD e incollare in un'altra, o in un file con lo stesso formato (freq
 | Vista | "Canali separati" (di default una forma d'onda sola) |
 | Salva | Ctrl+S / Ctrl+Shift+S · WAV 16/24/32 float, AIFF 16/24, FLAC 16/24, MP3 320, M4A (AAC) 192, WMA 192 |
 | Rip | menu Strumenti, pulsante "Rippa CD" o tasto destro sul CD: si scelgono le tracce (con spunta, titoli dal CD-Text) e la cartella, poi le salva in WAV |
+| Novità | menu ? → Novità: cosa è cambiato nell'ultima versione e nelle precedenti |
 
 Nell'intestazione del brano compaiono titolo e, sotto, artista, album, numero di traccia e genere: dal CD-Text per i CD, dai tag
 per i file (MP3, FLAC, M4A, WMA…). A destra il formato (es. "FLAC · 24 bit", "MP3 · 320 kbps") e frequenza, canali e durata;
@@ -128,7 +129,7 @@ vengono aperti nella finestra esistente.
 
 Installer e aggiornamenti sono fatti con [Velopack](https://velopack.io); li crea la GitHub Action `.github/workflows/release.yml`.
 
-1. (facoltativo) scrivi le note in `release-notes/v1.2.3.md`;
+1. scrivi le note in `release-notes/v1.2.3.md`: titolo `##` ed elenco compaiono anche nel programma (menu ? → Novità), il resto solo sulla pagina della release;
 2. aggiorna `<Version>` in `src/CdWave.Player/CdWave.Player.csproj` (serve solo per le build locali: la Action usa quella del tag);
 3. `git commit` e poi `git tag v1.2.3` e `git push origin main v1.2.3`.
 
