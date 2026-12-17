@@ -8,7 +8,7 @@ namespace CdWave.Player;
 /// <summary>
 /// Forma d'onda a clip, in stile Audacity.
 /// <list type="bullet">
-/// <item>Click: cursore + seek (dentro la selezione la selezione resta). Trascinamento: nuova selezione (Shift+click la estende).</item>
+/// <item>Click: cursore + seek, e la selezione sparisce (anche cliccandoci dentro). Trascinamento: nuova selezione (Shift+click la estende).</item>
 /// <item>Trascinamento dentro la selezione: sposta la selezione (non l'audio).</item>
 /// <item>Barre gialle ai bordi della selezione: trascina = allarga o restringe la selezione.</item>
 /// <item>Barra in alto di una clip: trascina = sposta la clip (senza sovrapporla); click = seleziona la clip.</item>
@@ -725,7 +725,7 @@ public sealed class WaveformView : FrameworkElement
         }
         else if (!shift && HasSelection && downFrame >= selStart && downFrame <= selEnd)
         {
-            drag = DragMode.MoveSelection; // se non si trascina, è un click dentro la selezione (che resta)
+            drag = DragMode.MoveSelection; // se non si trascina, è un click come gli altri: la selezione sparisce
             moveOffset = downFrame - selStart;
         }
         else if (shift)
@@ -832,9 +832,8 @@ public sealed class WaveformView : FrameworkElement
             }
             else
             {
-                // Click: il cursore va qui. Dentro la selezione la selezione resta; fuori la si toglie.
-                if (mode is not (DragMode.MoveSelection or DragMode.ResizeSelection))
-                    ClearSelection();
+                // Click: il cursore va qui e la selezione sparisce, anche cliccandoci dentro (per spostarla si trascina).
+                ClearSelection();
                 CursorFrame = downFrame;
                 SeekRequested?.Invoke(downFrame);
             }
@@ -872,6 +871,9 @@ public sealed class WaveformView : FrameworkElement
         Cursor = hit switch
         {
             _ when SelectionEdgeAt(p, hit) is not null => Cursors.SizeWE,
+            // Su una divisione la freccia indica il troncone che si ridimensiona.
+            DragMode.TrimStart when IsSplit(CurrentLayout!, index - 1) => SideCursors.Right,
+            DragMode.TrimEnd when IsSplit(CurrentLayout!, index) => SideCursors.Left,
             DragMode.TrimStart or DragMode.TrimEnd or DragMode.MoveSplit => Cursors.SizeWE,
             DragMode.MoveClip => Cursors.SizeAll,
             _ when HasSelection && frame >= selStart && frame <= selEnd => Cursors.ScrollWE,

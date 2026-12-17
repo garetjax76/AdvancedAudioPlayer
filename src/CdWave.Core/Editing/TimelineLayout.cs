@@ -60,6 +60,18 @@ public sealed class TimelineLayout
         return -1;
     }
 
+    /// <summary>
+    /// Il primo inizio o fine di clip dopo <paramref name="frame"/> (direction &gt; 0) o l'ultimo prima (&lt; 0);
+    /// null se non ce n'è. Dove due clip si toccano è un punto solo.
+    /// </summary>
+    public long? NextClipEdge(long frame, int direction)
+    {
+        var edges = Clips.Select(c => c.Position).Concat(Clips.Select(c => c.End));
+        return direction > 0
+            ? edges.Where(e => e > frame).Select(e => (long?)e).Min()
+            : edges.Where(e => e < frame).Select(e => (long?)e).Max();
+    }
+
     // ================================================================ lettura
 
     /// <summary>Legge frame montati: il silenzio tra le clip è zero. Si ferma alla fine o al primo dato non caricato.</summary>

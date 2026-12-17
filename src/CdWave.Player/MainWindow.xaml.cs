@@ -55,11 +55,14 @@ public partial class MainWindow : Window
         this.startArgument = startArgument;
         InitializeComponent();
 
-        // Non più grande dello schermo.
+        // Come all'ultima chiusura; mai più grande dello schermo (che nel frattempo può essere cambiato).
         var area = SystemParameters.WorkArea;
-        Width = Math.Min(Width, area.Width * 0.95);
-        Height = Math.Min(Height, area.Height * 0.95);
-        BrowserColumn.Width = new GridLength(Math.Clamp(settings.BrowserWidth, 260, Width * 0.5));
+        Width = Math.Min(Math.Max(settings.WindowWidth ?? Math.Min(Width, area.Width * 0.95), 640), area.Width);
+        Height = Math.Min(Math.Max(settings.WindowHeight ?? Math.Min(Height, area.Height * 0.95), 400), area.Height);
+        if (settings.WindowMaximized)
+            WindowState = WindowState.Maximized;
+        double available = settings.WindowMaximized ? area.Width : Width;
+        BrowserColumn.Width = new GridLength(Math.Clamp(settings.BrowserWidth, 260, Math.Max(260, available * 0.5)));
         double share = Math.Clamp(settings.PlaylistShare, 0.25, 0.75);
         BrowserRow.Height = new GridLength(1 - share, GridUnitType.Star);
         PlaylistRow.Height = new GridLength(share, GridUnitType.Star);
@@ -113,7 +116,12 @@ public partial class MainWindow : Window
             OpenStartLocation();
             _ = CheckForUpdatesAsync(silent: true);
         };
-        Closing += (_, e) => e.Cancel = !ConfirmDiscard();
+        Closing += (_, e) =>
+        {
+            e.Cancel = !ConfirmDiscard();
+            if (!e.Cancel)
+                RememberWindowSize(); // in Closed la finestra non c'è già più
+        };
         Closed += (_, _) =>
         {
             timer.Stop();
@@ -123,6 +131,19 @@ public partial class MainWindow : Window
             Browser.Dispose();
             cds.Dispose();
         };
+    }
+
+    private void RememberWindowSize()
+    {
+        var size = WindowState == WindowState.Normal ? new Size(ActualWidth, ActualHeight) : RestoreBounds.Size;
+        if (size is { IsEmpty: false, Width: > 0, Height: > 0 })
+        {
+            settings.WindowWidth = size.Width;
+            settings.WindowHeight = size.Height;
+        }
+
+        if (WindowState != WindowState.Minimized)
+            settings.WindowMaximized = WindowState == WindowState.Maximized;
     }
 
     /// <summary>Impostazioni e playlist su disco (alla chiusura e prima di installare un aggiornamento).</summary>
@@ -528,6 +549,29 @@ public partial class MainWindow : Window
             return;
         long step = ctrl && shift ? 1 : ctrl ? Math.Max(1, tl.SampleRate / 100) : tl.SampleRate;
         MovePlayheadTo(player.PlayFrame + direction * step);
+    }
+
+    /// <summary>
+    /// Alt+frecce: alla fine o all'inizio di clip precedente/successivo (una divisione è un punto solo).
+    /// La fine del brano è esclusa: c'è il tasto Fine, e mentre suona farebbe partire il brano dopo.
+    /// </summary>
+    private void JumpToClipEdge(int direction)
+    {
+        if (timeline is not { } tl)
+            return;
+
+        var layout = tl.Layout;
+        long frame = player.PlayFrame;
+        if (player.IsPlaying && direction > 0)
+            frame += tl.SampleRate / 50; // subito dopo un salto la posizione letta può essere appena prima del punto
+        var target = layout.NextClipEdge(frame, direction);
+
+        // Mentre suona la barra ha già superato il punto appena raggiunto: entro un secondo si va a quello prima.
+        if (player.IsPlaying && direction < 0 && target is { } near && frame - near < tl.SampleRate)
+            target = layout.NextClipEdge(near, direction) ?? near;
+
+        if (target is { } edge && edge < layout.Length)
+            MovePlayheadTo(edge);
     }
 
     // ---------------------------------------------------------------- A-B e ripeti brano
@@ -1104,6 +1148,7 @@ public partial class MainWindow : Window
                 UpdateText.Text = $"Scarico… {percent}%";
             }));
 
+            RememberWindowSize();
             SaveState();
             player.Pause();
             AppUpdater.ApplyAndRestart(update); // chiude il programma e lo riapre aggiornato
@@ -1184,6 +1229,9 @@ public partial class MainWindow : Window
 
         switch (e.Key)
         {
+            case Key.System when !ctrl && e.SystemKey is (Key.Left or Key.Right):
+                JumpToClipEdge(e.SystemKey == Key.Left ? -1 : +1);
+                break;
             case Key.Space when shift:
                 if (AbButton.IsChecked != true)
                     ToggleAb();

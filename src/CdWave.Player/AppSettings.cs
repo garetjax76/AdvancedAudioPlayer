@@ -15,6 +15,13 @@ public sealed class AppSettings
     /// <summary>Ultima cartella aperta (null = Questo PC).</summary>
     public string? LastFolder { get; set; }
 
+    /// <summary>Dimensioni della finestra all'ultima chiusura (null = quelle iniziali); se era ingrandita, quelle di prima.</summary>
+    public double? WindowWidth { get; set; }
+
+    public double? WindowHeight { get; set; }
+
+    public bool WindowMaximized { get; set; }
+
     public double BrowserWidth { get; set; } = 580;
 
     /// <summary>Quota dell'altezza del pannello di sinistra occupata dalla playlist (0,25–0,75).</summary>

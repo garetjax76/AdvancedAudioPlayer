@@ -83,11 +83,11 @@ una traccia CD e incollare in un'altra, o in un file con lo stesso formato (freq
 | A-B | pulsante A-B o Ctrl+R: ripete la selezione · Shift+Spazio = A-B e play |
 | Velocità | slider 0.25x–2x a passi di 0.05, intonazione invariata · `<` / `>` ±0.05 · click sul valore = 1x |
 | Volume | slider e muto · Ctrl+↑/↓ ±5% · Ctrl+M muto |
-| Spostare la barra | ←/→ 1 s · Ctrl+←/→ 10 ms · Ctrl+Shift+←/→ 1 campione |
-| Cursore | linea ambra con triangolino in basso; si sposta solo con il click sulla forma d'onda (un click dentro la selezione la mantiene) · la barra di riproduzione è azzurra con triangolino in alto |
-| Selezione | trascina · Shift+click estende · click sulla barra di una clip = seleziona la clip · Ctrl+A tutto · Esc toglie · trascinando dentro la selezione si sposta la selezione (l'audio resta dov'è) · trascinando una delle due barre gialle ai bordi si allarga o restringe · inizio, fine e durata sono in basso accanto al tempo |
+| Spostare la barra | ←/→ 1 s · Ctrl+←/→ 10 ms · Ctrl+Shift+←/→ 1 campione · **Alt+←/→ interruzione precedente/successiva**: ogni divisione, e con gli spazi prima la fine di una clip e poi l'inizio della seguente |
+| Cursore | linea ambra con triangolino in basso; si sposta solo con il click sulla forma d'onda · la barra di riproduzione è azzurra con triangolino in alto |
+| Selezione | trascina · Shift+click estende · un click semplice la toglie, anche al suo interno · click sulla barra di una clip = seleziona la clip · Ctrl+A tutto · Esc toglie · trascinando dentro la selezione si sposta la selezione (l'audio resta dov'è) · trascinando una delle due barre gialle ai bordi si allarga o restringe · inizio, fine e durata sono in basso accanto al tempo |
 | Dividi / unisci | Ctrl+I divide al cursore, o mentre suona nel punto esatto che si sente, o ai bordi della selezione · Ctrl+J unisce · **trascina il triangolo rosa per spostare il punto di divisione** |
-| Clip | trascina la barra in alto = sposta · trascina un bordo = accorcia/allarga · sulla riga di una divisione il lato del mouse decide quale clip (se il bordo coincide con quello della selezione e lì non c'è una divisione, prendilo dalla barra in alto) |
+| Clip | trascina la barra in alto = sposta · trascina un bordo = accorcia/allarga · sulla riga di una divisione il lato del mouse decide quale clip, e la freccia del puntatore la indica (se il bordo coincide con quello della selezione e lì non c'è una divisione, prendilo dalla barra in alto) |
 | Modifica | pulsante "Modifica ▾" o menu Modifica: taglia (Ctrl+X), copia (Ctrl+C), incolla (Ctrl+V), elimina (Canc) · annulla/ripeti Ctrl+Z / Ctrl+Y |
 | Zoom | + (Ctrl+1) · − (Ctrl+3) · Selezione (Ctrl+E) · Tutto (Ctrl+0) · Ctrl+rotellina · rotellina scorre · lo zoom resta centrato sulla barra di riproduzione |
 | Blocca sulla selezione | pulsantino 📌 accanto a "Selezione": la vista resta sulla selezione anche mentre la barra si muove, e lo zoom agisce sulla selezione |
