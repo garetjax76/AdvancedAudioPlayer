@@ -79,7 +79,17 @@ public sealed class WaveformView : FrameworkElement
 
     private StreamGeometry? geometry;
     private (TimelineLayout? Layout, int Peaks, Size Size, long Start, long Length, bool Separate) geometryKey;
+    private long geometryBuiltAt;
     private int drawnVersion = -1;
+
+    // La forma d'onda sta in due livelli già disegnati (verde = già suonato, bianco = da suonare), messi in cache
+    // come immagine: a ogni fotogramma si sposta solo il confine tra i due, invece di ridisegnare migliaia di punti.
+    // Sopra, un livello leggero con cursore, barra di riproduzione e divisioni, ridisegnato a ogni fotogramma.
+    private readonly ContainerVisual playedHost = new() { Clip = new RectangleGeometry() };
+    private readonly ContainerVisual unplayedHost = new() { Clip = new RectangleGeometry() };
+    private readonly DrawingVisual playedWave = new();
+    private readonly DrawingVisual unplayedWave = new();
+    private readonly DrawingVisual overlay = new();
 
     public WaveformView()
     {
@@ -88,7 +98,22 @@ public sealed class WaveformView : FrameworkElement
         Focusable = true;
         FocusVisualStyle = null;
         ClipToBounds = true;
+
+        playedHost.Children.Add(playedWave);
+        unplayedHost.Children.Add(unplayedWave);
+        AddVisualChild(unplayedHost);
+        AddVisualChild(playedHost);
+        AddVisualChild(overlay);
     }
+
+    protected override int VisualChildrenCount => 3;
+
+    protected override Visual GetVisualChild(int index) => index switch
+    {
+        0 => unplayedHost,
+        1 => playedHost,
+        _ => overlay,
+    };
 
     private enum DragMode
     {
@@ -293,7 +318,12 @@ public sealed class WaveformView : FrameworkElement
         var size = RenderSize;
         dc.DrawRectangle(BackgroundBrush, null, new Rect(size));
         if (timeline is null || CurrentLayout is not { } layout || size.Width < 1 || size.Height < 1)
+        {
+            geometry = null;
+            RenderWave(null);
+            overlay.RenderOpen().Close();
             return;
+        }
 
         drawnVersion = timeline.Version;
         UpdateView();
@@ -342,20 +372,53 @@ public sealed class WaveformView : FrameworkElement
             dc.DrawRectangle(loopEnabled ? LoopSelectionBrush : SelectionBrush, null, selection);
         }
 
-        var key = (layout, layout.PeakVersion, size, viewStart, viewLength, separateChannels);
+        (TimelineLayout? Layout, int Peaks, Size Size, long Start, long Length, bool Separate) key = (layout, layout.PeakVersion, size, viewStart, viewLength, separateChannels);
         if (geometry is null || key != geometryKey)
         {
-            geometry = BuildGeometry(layout, size);
-            geometryKey = key;
+            // Mentre arriva audio nuovo (lettura del CD, decodifica) la forma d'onda si aggiorna 5 volte al secondo,
+            // non a ogni blocco: il resto (zoom, modifiche, dimensioni) si vede subito.
+            bool onlyNewPeaks = geometry is not null && key with { Peaks = geometryKey.Peaks } == geometryKey;
+            if (onlyNewPeaks && Environment.TickCount64 - geometryBuiltAt < 200)
+            {
+                drawnVersion = -1; // da ridisegnare al prossimo giro del timer
+            }
+            else
+            {
+                geometry = BuildGeometry(layout, size);
+                geometryKey = key;
+                geometryBuiltAt = Environment.TickCount64;
+                RenderWave(geometry);
+            }
         }
 
         double playX = Math.Clamp(FrameToX(playFrame), 0, size.Width);
-        dc.PushClip(new RectangleGeometry(new Rect(0, 0, playX, size.Height)));
-        dc.DrawGeometry(PlayedBrush, null, geometry);
-        dc.Pop();
-        dc.PushClip(new RectangleGeometry(new Rect(playX, 0, size.Width - playX, size.Height)));
-        dc.DrawGeometry(WaveBrush, null, geometry);
-        dc.Pop();
+        ((RectangleGeometry)playedHost.Clip).Rect = new Rect(0, 0, playX, size.Height);
+        ((RectangleGeometry)unplayedHost.Clip).Rect = new Rect(playX, 0, size.Width - playX, size.Height);
+
+        using var top = overlay.RenderOpen();
+        DrawOverlay(top, layout, size);
+    }
+
+    /// <summary>Ridisegna i due livelli della forma d'onda; restano in cache (alla risoluzione dello schermo) finché non cambia.</summary>
+    private void RenderWave(Geometry? wave)
+    {
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        foreach (var (visual, brush) in new[] { (playedWave, PlayedBrush), (unplayedWave, WaveBrush) })
+        {
+            using (var wdc = visual.RenderOpen())
+            {
+                if (wave is not null)
+                    wdc.DrawGeometry(brush, null, wave);
+            }
+
+            if (visual.CacheMode is not BitmapCache { RenderAtScale: var current } || current != scale)
+                visual.CacheMode = new BitmapCache(scale) { SnapsToDevicePixels = true };
+        }
+    }
+
+    /// <summary>Le linee sopra la forma d'onda: cambiano a ogni fotogramma mentre suona.</summary>
+    private void DrawOverlay(DrawingContext dc, TimelineLayout layout, Size size)
+    {
 
         // Cursore e bordi della selezione (ambra) e barra di riproduzione (azzurra): 1 pixel, sopra la forma d'onda,
         // in colori che non compaiono altrove (forma d'onda bianca/verde, divisioni rosa).
