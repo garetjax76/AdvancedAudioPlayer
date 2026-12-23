@@ -478,7 +478,11 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Pausa: la barra di riproduzione resta lì, il cursore no (si sposta solo con il mouse).</summary>
-    private void Pause() => player.Pause();
+    private void Pause()
+    {
+        player.Pause(WaveView.PlayFrame);
+        ShowTime(); // subito, non al prossimo giro del timer
+    }
 
     private void TogglePlay()
     {
@@ -491,7 +495,7 @@ public partial class MainWindow : Window
     /// <summary>Stop: ferma e riporta all'inizio la barra di riproduzione (il cursore resta dov'è).</summary>
     private void Stop()
     {
-        player.Pause();
+        Pause();
         MovePlayheadTo(0);
     }
 
@@ -557,7 +561,7 @@ public partial class MainWindow : Window
         if (timeline is not { } tl)
             return;
         long step = ctrl && shift ? 1 : ctrl ? Math.Max(1, tl.SampleRate / 100) : tl.SampleRate;
-        MovePlayheadTo(player.PlayFrame + direction * step);
+        MovePlayheadTo(WaveView.PlayFrame + direction * step);
     }
 
     /// <summary>
@@ -570,7 +574,7 @@ public partial class MainWindow : Window
             return;
 
         var layout = tl.Layout;
-        long frame = player.PlayFrame;
+        long frame = WaveView.PlayFrame;
         if (player.IsPlaying && direction > 0)
             frame += tl.SampleRate / 50; // subito dopo un salto la posizione letta può essere appena prima del punto
         var target = layout.NextClipEdge(frame, direction);
@@ -618,7 +622,7 @@ public partial class MainWindow : Window
         WaveView.RefreshIfDirty();
         cds.Pump(PreloadCandidates());
 
-        TimeText.Text = tl is null ? "" : $"{FormatFrames(frame, tl.SampleRate)} / {FormatFrames(tl.FrameCount, tl.SampleRate)}";
+        ShowTime();
         UpdateSelectionTimes(tl);
         PlayButton.Opacity = player.IsPlaying ? 1 : 0.75;
         PauseButton.Opacity = player.IsPlaying ? 0.75 : 1;
@@ -635,6 +639,9 @@ public partial class MainWindow : Window
         };
 
     }
+
+    private void ShowTime() =>
+        TimeText.Text = timeline is { } tl ? $"{FormatFrames(WaveView.PlayFrame, tl.SampleRate)} / {FormatFrames(tl.FrameCount, tl.SampleRate)}" : "";
 
     /// <summary>Inizio, fine e durata della selezione accanto al tempo di riproduzione.</summary>
     private void UpdateSelectionTimes(EditTimeline? tl)
@@ -727,7 +734,7 @@ public partial class MainWindow : Window
 
         long[] points = WaveView.HasSelection
             ? [WaveView.SelectionStart, WaveView.SelectionEnd]
-            : [player.PlayFrame];
+            : [WaveView.PlayFrame];
 
         tl.Split(points);
         WaveView.RefreshIfDirty();
@@ -1158,7 +1165,7 @@ public partial class MainWindow : Window
 
             RememberWindowSize();
             SaveState();
-            player.Pause();
+            Pause();
             AppUpdater.ApplyAndRestart(update); // chiude il programma e lo riapre aggiornato
         }
         catch (Exception ex)

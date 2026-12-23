@@ -162,13 +162,38 @@ public sealed class AudioPlayer : IDisposable
         if (output.PlaybackState == PlaybackState.Stopped)
             deliveredAtOutputStart = outputStage.FramesDelivered;
         endedAtEnd = false;
+        SilenceQueue(false);
         output.Play();
     }
 
-    public void Pause()
+    /// <summary>
+    /// Pausa immediata. Il dispositivo ha già in coda un decimo di secondo di audio e lo suonerebbe fino in fondo:
+    /// lo si zittisce, e la riproduzione torna a <paramref name="heardFrame"/> (il punto che si stava sentendo),
+    /// da cui riparte.
+    /// </summary>
+    public void Pause(long heardFrame)
     {
-        if (output?.PlaybackState == PlaybackState.Playing)
-            output.Pause();
+        if (output?.PlaybackState != PlaybackState.Playing)
+            return;
+        SilenceQueue(true);
+        output.Pause();
+        SeekFrame(heardFrame);
+    }
+
+    /// <summary>Volume di questo solo flusso audio (non quello del programma): ha effetto anche sull'audio già in coda.</summary>
+    private void SilenceQueue(bool silent)
+    {
+        try
+        {
+            if (output?.AudioStreamVolume is not { } volume)
+                return;
+            for (int channel = 0; channel < volume.ChannelCount; channel++)
+                volume.SetChannelVolume(channel, silent ? 0 : 1);
+        }
+        catch (Exception)
+        {
+            // il dispositivo non lo permette: la coda si sente fino in fondo
+        }
     }
 
     public void SeekFrame(long frame)

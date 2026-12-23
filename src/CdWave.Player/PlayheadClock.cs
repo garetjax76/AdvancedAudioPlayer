@@ -52,7 +52,8 @@ public sealed class PlayheadClock
     private const double CatchUpSeconds = 1;      // un ritardo si recupera in questo tempo, con la velocità appena ritoccata
 
     private bool running;
-    private double heldFrame;
+    private double heldFrame;       // da ferma: dove sta la barra…
+    private long heldMeasured;      // …e cosa dice intanto la scheda audio (quando cambia, il suono è partito)
     private double rate;
     private (long Start, long End)? loop;
     private long length;
@@ -65,6 +66,12 @@ public sealed class PlayheadClock
 
     /// <summary>La riproduzione è stata spostata: la barra va lì e riparte quando si sente l'audio nuovo.</summary>
     public void Jump(long frame)
+    {
+        heldMeasured = frame;
+        Hold(frame);
+    }
+
+    private void Hold(double frame)
     {
         running = false;
         heldFrame = frame;
@@ -79,10 +86,14 @@ public sealed class PlayheadClock
         long now = Stopwatch.GetTimestamp();
         if (!playing)
         {
-            if (!running && heldFrame == measured)
-                return false;
-            Jump(measured);
-            return true;
+            // Ferma: resta esattamente dov'è. Conta la scheda audio solo se è altrove, o se il brano è finito.
+            double here = running ? Motion.At(now) : heldFrame;
+            bool elsewhere = Math.Abs(measured - here) > JumpSeconds * framesPerSecond || measured >= totalFrames;
+            bool moved = running || (elsewhere && measured != heldFrame);
+            heldMeasured = measured;
+            if (moved)
+                Hold(elsewhere ? measured : here);
+            return moved;
         }
 
         bool changed = framesPerSecond != rate || activeLoop != loop || totalFrames != length;
@@ -92,9 +103,14 @@ public sealed class PlayheadClock
 
         if (!running)
         {
-            if (measured == heldFrame)
+            if (measured == heldMeasured)
                 return false; // l'audio nuovo non si sente ancora
-            Start(measured, now);
+            // Parte da dove la barra è ferma, senza saltare: il poco che l'audio ha già fatto si recupera strada facendo.
+            double ahead = measured - heldFrame;
+            if (Math.Abs(ahead) > JumpSeconds * rate)
+                Start(measured, 0, now);
+            else
+                Start(heldFrame, ahead, now);
             return true;
         }
 
@@ -107,7 +123,7 @@ public sealed class PlayheadClock
         {
             if (++misses < 3)
                 return false; // una lettura sbagliata capita: conta solo se insiste
-            Start(measured, now);
+            Start(measured, 0, now);
             return true;
         }
 
@@ -131,14 +147,14 @@ public sealed class PlayheadClock
         return true;
     }
 
-    private void Start(double frame, long now)
+    private void Start(double frame, double correction, long now)
     {
         running = true;
         averageError = 0;
         samples = 0;
         misses = 0;
-        settledAt = now;
-        Motion = Plan(frame, 0, now);
+        settledAt = correction == 0 ? now : now + (long)(CatchUpSeconds * Stopwatch.Frequency);
+        Motion = Plan(frame, correction, now);
     }
 
     private PlayheadMotion Plan(double frame, double correction, long now)
