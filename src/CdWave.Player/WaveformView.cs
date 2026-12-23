@@ -1,6 +1,9 @@
-﻿using System.Windows;
+﻿using System.Diagnostics;
+using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using CdWave.Core.Editing;
 
 namespace CdWave.Player;
@@ -59,7 +62,7 @@ public sealed class WaveformView : FrameworkElement
     private long viewStart;
     private long viewLength = 1;
     private bool fit = true;
-    private long playFrame;
+    private PlayheadMotion motion = PlayheadMotion.Still(0);
     private long cursorFrame;
     private long selStart;
     private long selEnd;
@@ -82,14 +85,30 @@ public sealed class WaveformView : FrameworkElement
     private long geometryBuiltAt;
     private int drawnVersion = -1;
 
+    // Forma d'onda, linee e barra le mostra il compositore di Windows, che muove la barra da solo e senza scatti.
+    // Il resto (riquadri delle clip, etichette, triangoli, selezione) è disegnato da WPF, sotto.
+    private CompositorLayer? layer;
+    private int layerFailures;
+    private long layerCheckedAt;
+    private (int X, int Y) layerOrigin;
+    private (object? Layer, double Scale) waveTarget;
+    private RenderTargetBitmap? waveMask;
+    private uint[] maskPixels = [], unplayedPixels = [], playedPixels = [];
+
+    // Riserva, se il compositore non è disponibile: tutto con WPF, la barra si sposta a ogni fotogramma del programma.
     // La forma d'onda sta in due livelli già disegnati (verde = già suonato, bianco = da suonare), messi in cache
-    // come immagine: a ogni fotogramma si sposta solo il confine tra i due, invece di ridisegnare migliaia di punti.
-    // Sopra, un livello leggero con cursore, barra di riproduzione e divisioni, ridisegnato a ogni fotogramma.
+    // come immagine: si sposta solo il confine tra i due, invece di ridisegnare migliaia di punti.
     private readonly ContainerVisual playedHost = new() { Clip = new RectangleGeometry() };
     private readonly ContainerVisual unplayedHost = new() { Clip = new RectangleGeometry() };
     private readonly DrawingVisual playedWave = new();
     private readonly DrawingVisual unplayedWave = new();
     private readonly DrawingVisual overlay = new();
+
+    // La barra è un livello a sé; sopra ci sono solo le divisioni, che restano sempre visibili.
+    private bool followingFrames;
+    private readonly ContainerVisual playheadHost = new();
+    private readonly DrawingVisual playhead = new() { Transform = new TranslateTransform() };
+    private readonly DrawingVisual splits = new();
 
     public WaveformView()
     {
@@ -101,18 +120,26 @@ public sealed class WaveformView : FrameworkElement
 
         playedHost.Children.Add(playedWave);
         unplayedHost.Children.Add(unplayedWave);
+        playheadHost.Children.Add(playhead);
         AddVisualChild(unplayedHost);
         AddVisualChild(playedHost);
         AddVisualChild(overlay);
+        AddVisualChild(playheadHost);
+        AddVisualChild(splits);
+
+        LayoutUpdated += (_, _) => FollowLayout();
+        PresentationSource.AddSourceChangedHandler(this, (_, _) => DropLayer()); // finestra chiusa (o cambiata)
     }
 
-    protected override int VisualChildrenCount => 3;
+    protected override int VisualChildrenCount => 5;
 
     protected override Visual GetVisualChild(int index) => index switch
     {
         0 => unplayedHost,
         1 => playedHost,
-        _ => overlay,
+        2 => overlay,
+        3 => playheadHost,
+        _ => splits,
     };
 
     private enum DragMode
@@ -141,7 +168,8 @@ public sealed class WaveformView : FrameworkElement
         {
             timeline = value;
             fit = true;
-            viewStart = playFrame = cursorFrame = selStart = selEnd = 0;
+            viewStart = cursorFrame = selStart = selEnd = 0;
+            motion = PlayheadMotion.Still(0);
             drag = DragMode.None;
             preview = null;
             geometry = null;
@@ -194,15 +222,16 @@ public sealed class WaveformView : FrameworkElement
         }
     }
 
-    public long PlayFrame
+    /// <summary>Dove si trova adesso la barra di riproduzione.</summary>
+    public long PlayFrame => (long)motion.At(Stopwatch.GetTimestamp());
+
+    /// <summary>La corsa della barra di riproduzione: si dà una volta, poi si muove da sola.</summary>
+    public PlayheadMotion Motion
     {
-        get => playFrame;
         set
         {
-            if (playFrame == value)
-                return;
-            playFrame = value;
-            InvalidateVisual();
+            motion = value;
+            UpdatePlayhead(); // niente ridisegno: si spostano solo la barra e il confine tra verde e bianco
         }
     }
 
@@ -261,7 +290,7 @@ public sealed class WaveformView : FrameworkElement
         if (timeline is null || FrameCount == 0)
             return;
         UpdateView();
-        long pivot = lockToSelection && HasSelection ? (selStart + selEnd) / 2 : playFrame;
+        long pivot = lockToSelection && HasSelection ? (selStart + selEnd) / 2 : PlayFrame;
         double relative = lockToSelection && HasSelection
             ? 0.5
             : pivot >= viewStart && pivot <= viewStart + viewLength ? (pivot - viewStart) / (double)viewLength : 0.5;
@@ -309,6 +338,17 @@ public sealed class WaveformView : FrameworkElement
     {
         if (timeline is not null && timeline.Version != drawnVersion)
             InvalidateVisual();
+
+        // Scheda grafica reimpostata (driver aggiornato, sospensione): il livello va rifatto da capo.
+        if (layer is not null && Environment.TickCount64 - layerCheckedAt > 1000)
+        {
+            layerCheckedAt = Environment.TickCount64;
+            if (!layer.IsValid)
+            {
+                DropLayer();
+                InvalidateVisual();
+            }
+        }
     }
 
     // ================================================================ disegno
@@ -320,13 +360,23 @@ public sealed class WaveformView : FrameworkElement
         if (timeline is null || CurrentLayout is not { } layout || size.Width < 1 || size.Height < 1)
         {
             geometry = null;
-            RenderWave(null);
+            ClearWpfWave();
             overlay.RenderOpen().Close();
+            splits.RenderOpen().Close();
+            FollowFrames(false);
+            WithLayer(l =>
+            {
+                l.Show(false);
+                l.Commit();
+            });
             return;
         }
 
         drawnVersion = timeline.Version;
         UpdateView();
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        EnsureLayer();
+        WithLayer(l => PlaceLayer(l, size, scale));
         selStart = Math.Min(selStart, FrameCount);
         selEnd = Math.Min(selEnd, FrameCount);
 
@@ -346,12 +396,12 @@ public sealed class WaveformView : FrameworkElement
             double outerLeft = left, outerRight = right;
             if (IsSplit(layout, i - 1))
             {
-                left = Math.Clamp(Math.Floor(FrameToX(clip.Position)), 0, size.Width);
+                left = SnapLineX(FrameToX(clip.Position), size);
                 outerLeft = left - CornerRadius - 1;
             }
             if (IsSplit(layout, i))
             {
-                right = Math.Clamp(Math.Floor(FrameToX(clip.End)), left, size.Width);
+                right = Math.Max(left, SnapLineX(FrameToX(clip.End), size));
                 outerRight = right + CornerRadius + 1;
             }
 
@@ -373,11 +423,11 @@ public sealed class WaveformView : FrameworkElement
         }
 
         (TimelineLayout? Layout, int Peaks, Size Size, long Start, long Length, bool Separate) key = (layout, layout.PeakVersion, size, viewStart, viewLength, separateChannels);
-        if (geometry is null || key != geometryKey)
+        if (geometry is null || key != geometryKey || waveTarget != (layer, scale))
         {
             // Mentre arriva audio nuovo (lettura del CD, decodifica) la forma d'onda si aggiorna 5 volte al secondo,
             // non a ogni blocco: il resto (zoom, modifiche, dimensioni) si vede subito.
-            bool onlyNewPeaks = geometry is not null && key with { Peaks = geometryKey.Peaks } == geometryKey;
+            bool onlyNewPeaks = geometry is not null && waveTarget == (layer, scale) && key with { Peaks = geometryKey.Peaks } == geometryKey;
             if (onlyNewPeaks && Environment.TickCount64 - geometryBuiltAt < 200)
             {
                 drawnVersion = -1; // da ridisegnare al prossimo giro del timer
@@ -387,53 +437,296 @@ public sealed class WaveformView : FrameworkElement
                 geometry = BuildGeometry(layout, size);
                 geometryKey = key;
                 geometryBuiltAt = Environment.TickCount64;
-                RenderWave(geometry);
+                RenderWave(geometry, size, scale);
             }
         }
 
-        double playX = Math.Clamp(FrameToX(playFrame), 0, size.Width);
-        ((RectangleGeometry)playedHost.Clip).Rect = new Rect(0, 0, playX, size.Height);
-        ((RectangleGeometry)unplayedHost.Clip).Rect = new Rect(playX, 0, size.Width - playX, size.Height);
+        using (var lines = overlay.RenderOpen())
+            DrawOverlay(lines, size);
+        using (var marks = splits.RenderOpen())
+            DrawSplits(marks, layout, size);
 
-        using var top = overlay.RenderOpen();
-        DrawOverlay(top, layout, size);
+        // La barra: una linea ferma in x = 0, che UpdatePlayhead sposta. Dentro la cornice arrotondata come le altre.
+        if (layer is null)
+        {
+            playheadHost.Clip = LinesClip(size);
+            using var line = playhead.RenderOpen();
+            line.DrawRectangle(PlayheadBrush, null, new Rect(0, MarkerStrip, LineWidth, Math.Max(0, size.Height - MarkerStrip)));
+        }
+
+        WithLayer(l =>
+        {
+            l.SetLines(LayerLines(size, scale, CursorLines()), LayerLines(size, scale, SplitLines(layout)));
+            l.Show(true);
+        });
+        UpdatePlayhead();
     }
 
-    /// <summary>Ridisegna i due livelli della forma d'onda; restano in cache (alla risoluzione dello schermo) finché non cambia.</summary>
-    private void RenderWave(Geometry? wave)
+    // ================================================================ livello del compositore di Windows
+
+    private void EnsureLayer()
+    {
+        if (layer is not null || layerFailures >= 3 || PresentationSource.FromVisual(this) is not HwndSource source)
+            return;
+        try
+        {
+            layer = new CompositorLayer(source.Handle);
+            layerCheckedAt = Environment.TickCount64;
+        }
+        catch (Exception)
+        {
+            layerFailures++; // si disegna con WPF
+        }
+    }
+
+    /// <summary>Se il compositore dà errore si butta il livello e si ridisegna (dopo qualche tentativo, solo con WPF).</summary>
+    private void WithLayer(Action<CompositorLayer> action)
+    {
+        if (layer is null)
+            return;
+        try
+        {
+            action(layer);
+        }
+        catch (Exception)
+        {
+            layerFailures++;
+            DropLayer();
+            Dispatcher.InvokeAsync(InvalidateVisual);
+        }
+    }
+
+    private void DropLayer()
+    {
+        layer?.Dispose();
+        layer = null;
+    }
+
+    private void PlaceLayer(CompositorLayer target, Size size, double scale)
+    {
+        layerOrigin = OriginInWindow(scale);
+        target.Place(layerOrigin.X, layerOrigin.Y, PixelSize(size.Width, scale), PixelSize(size.Height, scale),
+            (int)Math.Round(MarkerStrip * scale), (float)(CornerRadius * scale), (int)Math.Round(LineWidth * scale));
+    }
+
+    /// <summary>Il controllo può spostarsi nella finestra senza ridisegnarsi: il livello lo segue.</summary>
+    private void FollowLayout()
+    {
+        if (layer is null || timeline is null || RenderSize.Width < 1 || RenderSize.Height < 1)
+            return;
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        if (waveTarget != (layer, scale) || geometryKey.Size != RenderSize || OriginInWindow(scale) == layerOrigin)
+            return; // si sta per ridisegnare comunque, oppure non si è mosso
+        WithLayer(l =>
+        {
+            PlaceLayer(l, RenderSize, scale);
+            l.Commit();
+        });
+    }
+
+    private (int X, int Y) OriginInWindow(double scale)
+    {
+        if (PresentationSource.FromVisual(this)?.RootVisual is not { } root)
+            return layerOrigin;
+        var origin = TransformToAncestor(root).Transform(new Point());
+        return ((int)Math.Round(origin.X * scale), (int)Math.Round(origin.Y * scale));
+    }
+
+    private static int PixelSize(double length, double scale) => Math.Max(1, (int)Math.Round(length * scale));
+
+    private IEnumerable<(long Frame, Brush Brush)> CursorLines()
+    {
+        if (HasSelection)
+        {
+            yield return (selStart, CursorBrush);
+            yield return (selEnd, CursorBrush);
+        }
+
+        yield return (cursorFrame, CursorBrush);
+    }
+
+    private static IEnumerable<(long Frame, Brush Brush)> SplitLines(TimelineLayout layout) =>
+        Enumerable.Range(1, Math.Max(0, layout.Clips.Length - 1)).Where(i => IsSplit(layout, i - 1)).Select(i => (layout.Clips[i].Position, SplitBrush));
+
+    private List<(double X, uint Color)> LayerLines(Size size, double scale, IEnumerable<(long Frame, Brush Brush)> lines) =>
+        lines.Select(l => (X: FrameToX(l.Frame), l.Brush))
+            .Where(l => l.X >= -0.5 && l.X <= size.Width + 0.5)
+            .Select(l => (Math.Round(SnapLineX(l.X, size) * scale), ColorOf(l.Brush)))
+            .ToList();
+
+    private static uint ColorOf(Brush brush)
+    {
+        var color = ((SolidColorBrush)brush).Color;
+        return 0xFF000000u | (uint)color.R << 16 | (uint)color.G << 8 | color.B;
+    }
+
+    /// <summary>La forma d'onda come immagine, nei due colori, alla risoluzione dello schermo.</summary>
+    private void RenderLayerWave(CompositorLayer target, Geometry wave, Size size, double scale)
+    {
+        int width = PixelSize(size.Width, scale), height = PixelSize(size.Height, scale);
+        if (waveMask is null || waveMask.PixelWidth != width || waveMask.PixelHeight != height || waveMask.DpiX != 96 * scale)
+        {
+            waveMask = new RenderTargetBitmap(width, height, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            maskPixels = new uint[width * height];
+            unplayedPixels = new uint[width * height];
+            playedPixels = new uint[width * height];
+        }
+
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+            dc.DrawGeometry(Brushes.White, null, wave);
+        waveMask.Clear();
+        waveMask.Render(visual);
+        waveMask.CopyPixels(maskPixels, width * 4, 0);
+
+        Span<uint> unplayedTint = stackalloc uint[256], playedTint = stackalloc uint[256];
+        for (uint alpha = 0; alpha < 256; alpha++)
+        {
+            unplayedTint[(int)alpha] = Premultiplied(ColorOf(WaveBrush), alpha);
+            playedTint[(int)alpha] = Premultiplied(ColorOf(PlayedBrush), alpha);
+        }
+
+        for (int i = 0; i < maskPixels.Length; i++)
+        {
+            int alpha = (int)(maskPixels[i] >> 24);
+            unplayedPixels[i] = unplayedTint[alpha];
+            playedPixels[i] = playedTint[alpha];
+        }
+
+        target.SetWave(unplayedPixels, playedPixels);
+
+        static uint Premultiplied(uint color, uint alpha) =>
+            alpha << 24 | ((color >> 16 & 255) * alpha / 255) << 16 | ((color >> 8 & 255) * alpha / 255) << 8 | (color & 255) * alpha / 255;
+    }
+
+    private void MoveLayerPlayhead(CompositorLayer target, Size size, double scale)
+    {
+        double pixelsPerFrame = size.Width * scale / viewLength;
+        double last = PixelSize(size.Width, scale) - Math.Round(LineWidth * scale);
+        var steps = motion.Steps.Select(s =>
+        {
+            double x = (s.Frame - viewStart) * pixelsPerFrame;
+            if (s.Rate == 0 && x > last && x <= last + 2 * scale)
+                x = last; // fine del brano: la linea sta sull'ultimo pixel, non oltre il bordo
+            return (s.Time, x, s.Rate * pixelsPerFrame);
+        }).ToList();
+        target.SetPlayhead(ColorOf(PlayheadBrush), motion.Origin, steps, motion.End);
+        target.Commit();
+    }
+
+    // ================================================================ riserva con WPF
+
+    /// <summary>Senza compositore la barra si sposta a ogni fotogramma che WPF riesce a disegnare.</summary>
+    private void FollowFrames(bool on)
+    {
+        if (on == followingFrames)
+            return;
+        followingFrames = on;
+        if (on)
+            CompositionTarget.Rendering += OnFrame;
+        else
+            CompositionTarget.Rendering -= OnFrame;
+    }
+
+    private void OnFrame(object? sender, EventArgs e) => UpdatePlayhead();
+
+    private void ClearWpfWave()
+    {
+        playedWave.RenderOpen().Close();
+        unplayedWave.RenderOpen().Close();
+        playhead.RenderOpen().Close();
+        waveTarget = default;
+    }
+
+    /// <summary>Sposta la barra di riproduzione e il confine tra forma d'onda verde e bianca (economico: nessun ridisegno).</summary>
+    private void UpdatePlayhead()
+    {
+        var size = RenderSize;
+        if (timeline is null || size.Width < 1 || size.Height < 1)
+            return;
+
+        FollowFrames(layer is null && motion.IsMoving);
+        if (layer is not null)
+        {
+            // Prima del primo disegno (o dopo un errore) il livello è vuoto: ci pensa OnRender.
+            double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            if (waveTarget == (layer, scale))
+                WithLayer(l => MoveLayerPlayhead(l, size, scale));
+            return;
+        }
+
+        double x = FrameToX(PlayFrame);
+        double lineX = SnapLineX(x, size);
+        ((RectangleGeometry)playedHost.Clip).Rect = new Rect(0, 0, Math.Clamp(lineX, 0, size.Width), size.Height);
+        ((RectangleGeometry)unplayedHost.Clip).Rect = new Rect(Math.Clamp(lineX, 0, size.Width), 0, Math.Max(0, size.Width - lineX), size.Height);
+        ((TranslateTransform)playhead.Transform).X = lineX;
+        playhead.Opacity = x >= -0.5 && x <= size.Width + 0.5 ? 1 : 0;
+    }
+
+    /// <summary>Linee larghe un pixel vero dello schermo (con lo zoom di Windows al 125% non diventano sfocate).</summary>
+    private double LineWidth
+    {
+        get
+        {
+            double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            return Math.Max(1, Math.Round(scale)) / scale;
+        }
+    }
+
+    /// <summary>Bordo sinistro della linea in x, allineato ai pixel dello schermo e sempre dentro il controllo.</summary>
+    private double SnapLineX(double x, Size size)
     {
         double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        return Math.Clamp(Math.Floor(x * scale) / scale, 0, Math.Max(0, size.Width - LineWidth));
+    }
+
+    private static Geometry LinesClip(Size size) =>
+        Rounded(new Rect(0, MarkerStrip, size.Width, Math.Max(1, size.Height - MarkerStrip)), CornerRadius, CornerRadius);
+
+    /// <summary>Ridisegna i due livelli della forma d'onda; restano in cache (alla risoluzione dello schermo) finché non cambia.</summary>
+    private void RenderWave(Geometry wave, Size size, double scale)
+    {
+        if (layer is not null)
+        {
+            ClearWpfWave();
+            WithLayer(l =>
+            {
+                RenderLayerWave(l, wave, size, scale);
+                waveTarget = (l, scale);
+            });
+            return;
+        }
+
+        waveTarget = (null, scale);
         foreach (var (visual, brush) in new[] { (playedWave, PlayedBrush), (unplayedWave, WaveBrush) })
         {
             using (var wdc = visual.RenderOpen())
-            {
-                if (wave is not null)
-                    wdc.DrawGeometry(brush, null, wave);
-            }
+                wdc.DrawGeometry(brush, null, wave);
 
             if (visual.CacheMode is not BitmapCache { RenderAtScale: var current } || current != scale)
                 visual.CacheMode = new BitmapCache(scale) { SnapsToDevicePixels = true };
         }
     }
 
-    /// <summary>Le linee sopra la forma d'onda: cambiano a ogni fotogramma mentre suona.</summary>
-    private void DrawOverlay(DrawingContext dc, TimelineLayout layout, Size size)
+    /// <summary>Le linee sopra la forma d'onda (con il compositore ci pensa lui).</summary>
+    private void DrawOverlay(DrawingContext dc, Size size)
     {
+        if (layer is not null)
+            return;
 
         // Cursore e bordi della selezione (ambra) e barra di riproduzione (azzurra): 1 pixel, sopra la forma d'onda,
         // in colori che non compaiono altrove (forma d'onda bianca/verde, divisioni rosa).
         // Restano dentro la cornice arrotondata delle clip: niente linee nella fascia dei triangoli
         // né fuori dagli angoli, e a fine brano la linea sta sull'ultimo pixel invece che oltre il bordo.
-        dc.PushClip(Rounded(new Rect(0, MarkerStrip, size.Width, Math.Max(1, size.Height - MarkerStrip)), CornerRadius, CornerRadius));
-        if (HasSelection)
-        {
-            DrawFrameLine(dc, CursorBrush, selStart, size);
-            DrawFrameLine(dc, CursorBrush, selEnd, size);
-        }
-        DrawFrameLine(dc, CursorBrush, cursorFrame, size);
-        DrawFrameLine(dc, PlayheadBrush, playFrame, size);
+        // (La barra di riproduzione è nel suo livello, sopra a queste.)
+        dc.PushClip(LinesClip(size));
+        foreach (var (frame, brush) in CursorLines())
+            DrawFrameLine(dc, brush, frame, size);
         dc.Pop();
+    }
 
+    private void DrawSplits(DrawingContext dc, TimelineLayout layout, Size size)
+    {
         // Punti di divisione tra clip attaccate: sopra a tutto (anche al cursore), così si vedono sempre.
         for (int i = 1; i < layout.Clips.Length; i++)
         {
@@ -442,8 +735,9 @@ public sealed class WaveformView : FrameworkElement
             double x = FrameToX(layout.Clips[i].Position);
             if (x < -6 || x > size.Width + 6)
                 continue;
-            DrawFrameLine(dc, SplitBrush, layout.Clips[i].Position, size); // sottile come il cursore
-            dc.DrawGeometry(SplitBrush, null, SplitMarker(Math.Floor(x) + 0.5));
+            if (layer is null)
+                DrawFrameLine(dc, SplitBrush, layout.Clips[i].Position, size); // sottile come il cursore
+            dc.DrawGeometry(SplitBrush, null, SplitMarker(SnapLineX(x, size) + LineWidth / 2));
         }
     }
 
@@ -456,8 +750,8 @@ public sealed class WaveformView : FrameworkElement
     }
 
     /// <summary>Linea verticale di 1 pixel, dall'alto delle clip in giù, sempre dentro il controllo.</summary>
-    private static void DrawVerticalLine(DrawingContext dc, Brush brush, double x, Size size) =>
-        dc.DrawRectangle(brush, null, new Rect(Math.Clamp(Math.Floor(x), 0, Math.Max(0, size.Width - 1)), MarkerStrip, 1, Math.Max(0, size.Height - MarkerStrip)));
+    private void DrawVerticalLine(DrawingContext dc, Brush brush, double x, Size size) =>
+        dc.DrawRectangle(brush, null, new Rect(SnapLineX(x, size), MarkerStrip, LineWidth, Math.Max(0, size.Height - MarkerStrip)));
 
     /// <summary>Rettangolo con gli angoli arrotondati: raggio <paramref name="top"/> in alto e <paramref name="bottom"/> in basso (0 = spigolo).</summary>
     private static Geometry Rounded(Rect r, double top, double bottom)
@@ -661,7 +955,7 @@ public sealed class WaveformView : FrameworkElement
         {
             if (!IsSplit(layout, i))
                 continue;
-            double fromLine = p.X - (Math.Floor(FrameToX(layout.Clips[i].End)) + 0.5);
+            double fromLine = p.X - (SnapLineX(FrameToX(layout.Clips[i].End), RenderSize) + LineWidth / 2);
             if (Math.Abs(fromLine) > EdgeGrip + 0.5)
                 continue;
             int side = fromLine > 0 ? i + 1 : i;

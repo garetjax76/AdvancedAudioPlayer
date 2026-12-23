@@ -33,6 +33,10 @@ public partial class MainWindow : Window
     private readonly AppSettings settings = AppSettings.Load();
     private readonly DispatcherTimer timer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
 
+    /// <summary>La corsa della barra di riproduzione, tenuta al passo con l'audio.</summary>
+    private readonly PlayheadClock playhead = new();
+    private (long Start, long End)? activeLoop;
+
     // Brano aperto
     private AudioRef? loaded;
     private PlaylistItem? playlistItem; // la voce di playlist da cui è stato aperto (null = dall'albero)
@@ -91,6 +95,11 @@ public partial class MainWindow : Window
         Playlist.RipRequested += () => _ = RipFirstCdAsync();
 
         WaveView.SeekRequested += frame => player.SeekFrame(frame);
+        player.Seeked += frame =>
+        {
+            playhead.Jump(frame);
+            WaveView.Motion = playhead.Motion;
+        };
         WaveView.ClipEditRequested += OnClipEditRequested;
         player.TrackEnded += OnTrackEnded;
 
@@ -336,6 +345,7 @@ public partial class MainWindow : Window
             Playlist.SetCurrent(playlistItem);
             WaveView.Timeline = timeline;
             player.Open(new TimelineWaveStream(timeline));
+            playhead.Jump(0);
             UpdateLoop();
             EmptyHint.Visibility = Visibility.Collapsed;
             ShowHeader(audio, audio.IsCd ? MusicTags.FromCdText(audio.Drive!, audio.Track!) : null);
@@ -538,7 +548,6 @@ public partial class MainWindow : Window
             return;
         frame = Math.Clamp(frame, 0, tl.FrameCount);
         player.SeekFrame(frame);
-        WaveView.PlayFrame = frame;
         WaveView.EnsureVisible(frame);
     }
 
@@ -584,12 +593,8 @@ public partial class MainWindow : Window
     private void UpdateLoop()
     {
         WaveView.LoopEnabled = AbButton.IsChecked == true;
-        if (AbRange() is var (start, end))
-            player.SetLoop(start, end);
-        else if (Playlist.Repeat == RepeatMode.One && timeline is { } tl)
-            player.SetLoop(0, tl.FrameCount);
-        else
-            player.SetLoop(null, null);
+        activeLoop = AbRange() ?? (Playlist.Repeat == RepeatMode.One && timeline is { } tl ? (0, tl.FrameCount) : null);
+        player.SetLoop(activeLoop?.Start, activeLoop?.End);
     }
 
     private void ToggleAb()
@@ -603,20 +608,21 @@ public partial class MainWindow : Window
     private void Tick()
     {
         UpdateLoop(); // la selezione può cambiare mentre suona
-        long frame = player.PlayFrame;
-        WaveView.PlayFrame = frame;
+        var tl = timeline;
+        bool buffering = player.Stream is TimelineWaveStream { IsBuffering: true };
+        if (tl is not null && playhead.Update(player.PlayFrame, player.IsPlaying && !buffering, tl.SampleRate * player.Speed, activeLoop, tl.FrameCount))
+            WaveView.Motion = playhead.Motion;
+        long frame = WaveView.PlayFrame;
         if (player.IsPlaying)
             WaveView.EnsureVisible(frame);
         WaveView.RefreshIfDirty();
         cds.Pump(PreloadCandidates());
 
-        var tl = timeline;
         TimeText.Text = tl is null ? "" : $"{FormatFrames(frame, tl.SampleRate)} / {FormatFrames(tl.FrameCount, tl.SampleRate)}";
         UpdateSelectionTimes(tl);
         PlayButton.Opacity = player.IsPlaying ? 1 : 0.75;
         PauseButton.Opacity = player.IsPlaying ? 0.75 : 1;
 
-        bool buffering = player.Stream is TimelineWaveStream { IsBuffering: true };
         string cdMemory = cds.CompleteCount > 0 ? $" · {cds.CompleteCount} tracce CD in memoria" : "";
         LoadText.Text = source switch
         {

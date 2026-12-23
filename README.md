@@ -46,6 +46,7 @@ dotnet run --project tools/CdProbe -- E
 | `src/CdWave.Player/CdLibrary.cs` | Lettori e tracce CD condivisi: una lettura alla volta, precaricamento delle tracce successive, limite di memoria (un quarto della RAM, tra 300 MB e 1,2 GB). |
 | `src/CdWave.Player/CdRipper.cs`, `RipWindow` | Rip del CD in WAV 44,1 kHz 16 bit, un file per traccia ("01 - Titolo.wav"). |
 | `src/CdWave.Player/` | `MainWindow` (menu, barra degli strumenti, albero e playlist a sinistra, brano a destra), `WaveformView`, `AudioPlayer` (WASAPI condiviso, segue il dispositivo predefinito di Windows), `AppSettings`. |
+| `src/CdWave.Player/CompositorLayer.cs`, `PlayheadClock.cs` | Barra di riproduzione fluida: forma d'onda e linee affidate al compositore di Windows (DirectComposition), che muove la barra da solo; `PlayheadClock` ne prepara la corsa e la tiene al passo con l'audio. Se il compositore non è disponibile `WaveformView` disegna tutto con WPF. |
 | `src/CdWave.Player/AudioSaver.cs` | Salvataggio in WAV, AIFF, FLAC, MP3, M4A/AAC, WMA (gli ultimi con i codificatori di Windows). `FlacInfo` legge la durata esatta dei FLAC. |
 | `src/CdWave.Player/Assets/aap.ico` | Icona (orso polare con cuffie verdi, senza sfondo), generata da `tools/IconGen`. |
 | `tools/CdProbe/` | Prova da riga di comando: stampa la TOC e misura la velocità di lettura. |

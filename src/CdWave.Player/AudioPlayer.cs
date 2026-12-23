@@ -53,6 +53,9 @@ public sealed class AudioPlayer : IDisposable
     /// <summary>Il brano è arrivato alla fine (non per Stop o cambio brano).</summary>
     public event Action? TrackEnded;
 
+    /// <summary>La riproduzione è stata spostata a questo frame.</summary>
+    public event Action<long>? Seeked;
+
     public WaveStream? Stream { get; private set; }
 
     public double Volume
@@ -179,6 +182,7 @@ public sealed class AudioPlayer : IDisposable
         speedStage?.Reset(); // l'audio già preso dal time-stretch è della posizione vecchia
         seekAnchorFrame = bytes / s.WaveFormat.BlockAlign;
         seekAnchorDelivered = outputStage.FramesDelivered;
+        Seeked?.Invoke(seekAnchorFrame);
     }
 
     /// <summary>Ripete [start, end) (A-B, oppure tutto il brano con "ripeti brano"); null = niente loop.</summary>
