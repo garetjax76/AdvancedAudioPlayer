@@ -1,0 +1,30 @@
+# Created using wingetcreate 1.28.1.0
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+
+PackageIdentifier: Jax.AdvancedAudioPlayer
+PackageVersion: 1.2.2
+InstallerType: exe
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+InstallerSwitches:
+  Silent: --silent
+  SilentWithProgress: --silent
+UpgradeBehavior: uninstallPrevious
+Dependencies:
+  PackageDependencies:
+  - PackageIdentifier: Microsoft.DotNet.DesktopRuntime.10
+ProductCode: AdvancedAudioPlayer
+AppsAndFeaturesEntries:
+- DisplayName: AAP - Advanced Audio Player
+  Publisher: Jax
+  ProductCode: AdvancedAudioPlayer
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/garetjax76/AdvancedAudioPlayer/releases/download/v1.2.2/AdvancedAudioPlayer-win-Setup.exe
+  InstallerSha256: C352C13CC157E5BC578717C7AE03DB86FCD52923089315EDAD8ACCDFEE82E3A4
+ManifestType: installer
+ManifestVersion: 1.10.0
+ReleaseDate: 2026-12-29
