@@ -42,7 +42,8 @@ public sealed class PlayheadMotion(long origin, IReadOnlyList<PlayheadStep> step
 /// Tiene la barra al passo con l'audio. La posizione che dà la scheda audio è giusta in media ma balla di qualche decina
 /// di ms: qui serve solo a correggere, piano, una corsa a velocità costante. Un salto vero (seek, altro brano) è immediato.
 /// </summary>
-public sealed class PlayheadClock
+/// <param name="clock">L'orologio (nelle prove se ne usa uno finto); null = quello di sistema.</param>
+public sealed class PlayheadClock(TimeProvider? clock = null)
 {
     private const double Horizon = 20;            // secondi di corsa preparati in anticipo
     private const int MaxSteps = 60;
@@ -51,6 +52,7 @@ public sealed class PlayheadClock
     private const double ToleranceSeconds = 0.01;
     private const double CatchUpSeconds = 1;      // un ritardo si recupera in questo tempo, con la velocità appena ritoccata
 
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
     private bool running;
     private double heldFrame;       // da ferma: dove sta la barra…
     private long heldMeasured;      // …e cosa dice intanto la scheda audio (quando cambia, il suono è partito)
@@ -75,19 +77,22 @@ public sealed class PlayheadClock
     {
         running = false;
         heldFrame = frame;
-        Motion = PlayheadMotion.Still(frame);
+        Motion = Still(frame);
     }
+
+    private PlayheadMotion Still(double frame) => new(clock.GetTimestamp(), [new PlayheadStep(0, frame, 0)], 0);
 
     /// <summary>Da chiamare spesso (timer). True se la corsa è cambiata e va ridisegnata.</summary>
     /// <param name="measured">Posizione secondo la scheda audio.</param>
     /// <param name="framesPerSecond">Velocità di riproduzione in frame al secondo.</param>
-    public bool Update(long measured, bool playing, double framesPerSecond, (long Start, long End)? activeLoop, long totalFrames)
+    /// <param name="stopFrame">Dove fermare la barra senza che si veda tornare indietro (<see cref="WaveformView.StopFrame"/>).</param>
+    public bool Update(long measured, bool playing, double framesPerSecond, (long Start, long End)? activeLoop, long totalFrames, Func<long> stopFrame)
     {
-        long now = Stopwatch.GetTimestamp();
+        long now = clock.GetTimestamp();
         if (!playing)
         {
             // Ferma: resta esattamente dov'è. Conta la scheda audio solo se è altrove, o se il brano è finito.
-            double here = running ? Motion.At(now) : heldFrame;
+            double here = running ? stopFrame() : heldFrame;
             bool elsewhere = Math.Abs(measured - here) > JumpSeconds * framesPerSecond || measured >= totalFrames;
             bool moved = running || (elsewhere && measured != heldFrame);
             heldMeasured = measured;
@@ -164,7 +169,7 @@ public sealed class PlayheadClock
         if (loop is var (start, end) && end > start)
         {
             if (end - start < ShortestLoop * rate)
-                return PlayheadMotion.Still(start);
+                return Still(start);
             from = start;
             limit = Math.Min(end, length);
             repeats = true;
@@ -192,6 +197,6 @@ public sealed class PlayheadClock
                 frame = limit;
         }
 
-        return steps.Count == 0 ? PlayheadMotion.Still(limit) : new PlayheadMotion(now, steps, time);
+        return steps.Count == 0 ? Still(limit) : new PlayheadMotion(now, steps, time);
     }
 }

@@ -92,8 +92,9 @@ public sealed class TimeStretchSampleProvider : ISampleProvider
             if (resetRequested)
                 return 0;
             long read = inputStart + inputFrames;
+            // In stretch ogni finestra dura "hop" in uscita ma nel brano se ne avanza di hop × velocità.
             long emitted = prevPos != NoSegment
-                ? (pendingFrames > 0 ? prevPos + pendingOffset : prevPos + hop) // in stretch l'uscita suona prevPos + i
+                ? prevPos + (long)((pendingFrames > 0 ? pendingOffset : hop) * Speed)
                 : rawPos - pendingFrames;
             return Math.Max(0, read - emitted);
         }

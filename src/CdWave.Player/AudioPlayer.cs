@@ -12,8 +12,7 @@ namespace CdWave.Player;
 /// <list type="bullet">
 /// <item>Segue il dispositivo audio predefinito di Windows: se cambia (cuffie, altoparlanti…) passa subito al nuovo,
 /// riprendendo dal punto che si stava sentendo.</item>
-/// <item><see cref="PlayFrame"/> è il punto che si sta <i>sentendo</i>: la posizione di lettura meno l'audio già preparato
-/// ma non ancora uscito dalla scheda (time-stretch e buffer del dispositivo).</item>
+/// <item><see cref="PlayFrame"/> è il punto che si sta <i>sentendo</i>, non quello di lettura (vedi <see cref="HeardPosition"/>).</item>
 /// </list>
 /// Va usato dal thread della UI.
 /// </summary>
@@ -26,11 +25,8 @@ public sealed class AudioPlayer : IDisposable
     private WasapiOut? output;
     private TimeStretchSampleProvider? speedStage;
     private VolumeSampleProvider? volumeStage;
-    private CountingWaveProvider? outputStage;
+    private HeardPosition? outputStage;
     private long deliveredAtOutputStart;
-    private long seekAnchorFrame = -1;
-    private long seekAnchorDelivered;
-    private (long Start, long End)? loop;
 
     /// <summary>Il brano è arrivato alla fine e l'uscita si è fermata: la barra resta alla fine.</summary>
     private bool endedAtEnd;
@@ -56,7 +52,7 @@ public sealed class AudioPlayer : IDisposable
     /// <summary>La riproduzione è stata spostata a questo frame.</summary>
     public event Action<long>? Seeked;
 
-    public WaveStream? Stream { get; private set; }
+    public TimelineWaveStream? Stream { get; private set; }
 
     public double Volume
     {
@@ -104,35 +100,20 @@ public sealed class AudioPlayer : IDisposable
             if (endedAtEnd)
                 return s.Length / s.WaveFormat.BlockAlign;
 
-            long played = DevicePlayedFrames();
-            if (seekAnchorFrame >= 0)
-            {
-                // Dopo un seek il dispositivo suona ancora l'audio vecchio già in coda: si mostra il punto scelto.
-                if (deliveredAtOutputStart + played < seekAnchorDelivered)
-                    return seekAnchorFrame;
-                seekAnchorFrame = -1;
-            }
-
-            long readFrame = s.Position / s.WaveFormat.BlockAlign;
-            long queued = Math.Max(0, outputStage.FramesDelivered - deliveredAtOutputStart - played);
-            long frame = readFrame - speedStage.SourceLookahead - (long)(queued * speedStage.Speed);
-
-            // In loop la lettura può essere già ripartita dall'inizio mentre si sente ancora la fine.
-            if (loop is var (start, end) && frame < start && readFrame >= start)
-                frame += end - start;
+            long frame = (long)outputStage.FrameAt(deliveredAtOutputStart + DevicePlayedFrames());
             return Math.Clamp(frame, 0, Math.Max(0, s.Length / s.WaveFormat.BlockAlign));
         }
     }
 
     /// <summary>Apre un nuovo stream e lo fa partire.</summary>
-    public void Open(WaveStream stream)
+    public void Open(TimelineWaveStream stream)
     {
         Close();
         Stream = stream;
         speedStage = new TimeStretchSampleProvider(stream.ToSampleProvider()) { Speed = speed };
         volumeStage = new VolumeSampleProvider(speedStage);
         ApplyVolume();
-        outputStage = new CountingWaveProvider(new SampleToWaveProvider(volumeStage));
+        outputStage = new HeardPosition(new SampleToWaveProvider(volumeStage), stream, speedStage);
         CreateOutput();
         output!.Play();
     }
@@ -144,8 +125,6 @@ public sealed class AudioPlayer : IDisposable
         speedStage = null;
         volumeStage = null;
         outputStage = null;
-        loop = null;
-        seekAnchorFrame = -1;
         endedAtEnd = false;
         Stream?.Dispose();
         Stream = null;
@@ -205,18 +184,13 @@ public sealed class AudioPlayer : IDisposable
         s.Position = bytes;
         endedAtEnd = false;
         speedStage?.Reset(); // l'audio già preso dal time-stretch è della posizione vecchia
-        seekAnchorFrame = bytes / s.WaveFormat.BlockAlign;
-        seekAnchorDelivered = outputStage.FramesDelivered;
-        Seeked?.Invoke(seekAnchorFrame);
+        long chosen = bytes / s.WaveFormat.BlockAlign;
+        outputStage.Seek(chosen);
+        Seeked?.Invoke(chosen);
     }
 
     /// <summary>Ripete [start, end) (A-B, oppure tutto il brano con "ripeti brano"); null = niente loop.</summary>
-    public void SetLoop(long? start, long? end)
-    {
-        loop = start is { } s && end is { } e && e > s ? (s, e) : null;
-        if (Stream is TimelineWaveStream stream)
-            stream.SetLoop(start, end);
-    }
+    public void SetLoop(long? start, long? end) => Stream?.SetLoop(start, end);
 
     // ------------------------------------------------------------------ uscita audio
 
@@ -306,23 +280,6 @@ public sealed class AudioPlayer : IDisposable
     {
         Close();
         deviceWatcher?.Dispose();
-    }
-
-    /// <summary>Conta i frame consegnati al dispositivo (per sapere quanti sono ancora in coda).</summary>
-    private sealed class CountingWaveProvider(IWaveProvider source) : IWaveProvider
-    {
-        private long bytes;
-
-        public WaveFormat WaveFormat => source.WaveFormat;
-
-        public long FramesDelivered => Interlocked.Read(ref bytes) / WaveFormat.BlockAlign;
-
-        public int Read(byte[] buffer, int offset, int count)
-        {
-            int n = source.Read(buffer, offset, count);
-            Interlocked.Add(ref bytes, n);
-            return n;
-        }
     }
 
     /// <summary>Notifiche di Windows sul cambio del dispositivo audio predefinito.</summary>

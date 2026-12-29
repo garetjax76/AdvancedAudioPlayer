@@ -19,6 +19,11 @@ public sealed class TimelineWaveStream : WaveStream
     private long position;
     private LoopRange? loop;
 
+    // Che cosa è uscito da Read, pezzo per pezzo (gli ultimi secondi): serve a sapere cosa si sta sentendo.
+    private const int KeptPieces = 512;
+    private readonly Queue<ServedPiece> served = new();
+    private long framesServed;
+
     public TimelineWaveStream(EditTimeline timeline)
     {
         this.timeline = timeline;
@@ -27,6 +32,29 @@ public sealed class TimelineWaveStream : WaveStream
 
     /// <summary>True se l'ultima Read ha dovuto inserire silenzio perché i dati non erano pronti.</summary>
     public bool IsBuffering { get; private set; }
+
+    /// <summary>Frame restituiti finora da Read, silenzio di attesa compreso.</summary>
+    public long FramesServed => Interlocked.Read(ref framesServed);
+
+    /// <summary>
+    /// Il punto del brano contenuto nel frame numero <paramref name="index"/> tra quelli restituiti da Read. Nel silenzio di
+    /// attesa è il punto che si sta aspettando.
+    /// </summary>
+    public double FrameAt(double index)
+    {
+        lock (served)
+        {
+            double frame = 0;
+            foreach (var piece in served)
+            {
+                if (index < piece.Start)
+                    break;
+                frame = piece.Frame + (piece.Waiting ? 0 : Math.Min(index - piece.Start, piece.Count));
+            }
+
+            return frame;
+        }
+    }
 
     public bool IsLooping => Volatile.Read(ref loop) is not null;
 
@@ -90,12 +118,14 @@ public sealed class TimelineWaveStream : WaveStream
             // Se nel frattempo la UI ha fatto seek, non sovrascrivere la nuova posizione.
             Interlocked.CompareExchange(ref position, pos + (long)got * blockAlign, pos);
             done += got;
+            Note(got, frame, waiting: false);
 
             if (got < frames)
             {
                 // Dati non ancora caricati: silenzio per il resto del buffer, senza avanzare.
                 IsBuffering = true;
                 buffer.AsSpan(offset + done * blockAlign, (wanted - done) * blockAlign).Clear();
+                Note(wanted - done, frame + got, waiting: true);
                 layout.Prioritize(frame + got);
                 return wanted * blockAlign;
             }
@@ -104,5 +134,20 @@ public sealed class TimelineWaveStream : WaveStream
         return done * blockAlign;
     }
 
+    private void Note(int count, long frame, bool waiting)
+    {
+        if (count == 0)
+            return;
+        lock (served)
+        {
+            served.Enqueue(new ServedPiece(framesServed, count, frame, waiting));
+            if (served.Count > KeptPieces)
+                served.Dequeue();
+            Interlocked.Add(ref framesServed, count);
+        }
+    }
+
     private sealed record LoopRange(long Start, long End);
+
+    private readonly record struct ServedPiece(long Start, int Count, long Frame, bool Waiting);
 }

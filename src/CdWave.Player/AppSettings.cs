@@ -3,10 +3,15 @@ using System.Text.Json;
 
 namespace CdWave.Player;
 
-/// <summary>Preferenze salvate in %LOCALAPPDATA%\AAP\settings.json.</summary>
+/// <summary>
+/// Preferenze salvate in %LOCALAPPDATA%\AAP\settings.json. Per le prove, AAP_DATA=&lt;cartella&gt; le tiene altrove:
+/// così non toccano quelle vere.
+/// </summary>
 public sealed class AppSettings
 {
-    private static readonly string Folder = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    private static readonly string Folder = Environment.GetEnvironmentVariable("AAP_DATA") is { Length: > 0 } data
+        ? data
+        : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     private static readonly string FilePath = Path.Combine(Folder, AppInfo.ShortName, "settings.json");
 
     /// <summary>Dove le salvava la versione con il vecchio nome (CdWave Player): lette una volta, poi si usa la nuova.</summary>

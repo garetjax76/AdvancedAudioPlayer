@@ -55,8 +55,8 @@ public sealed class TimeCounter : FrameworkElement
         {
             sampleRate = rate;
             totalFrames = frames;
-            pattern = rate == 0 ? "" : PatternFor(frames / (double)rate);
-            total = rate == 0 ? "" : " / " + Format(Milliseconds(frames / (double)rate)).TrimStart();
+            pattern = rate == 0 ? "" : TimeDigits.PatternFor(frames / (double)rate);
+            total = rate == 0 ? "" : " / " + TimeDigits.Format(frames / (double)rate, pattern).TrimStart();
             InvalidateMeasure();
             InvalidateVisual();
         }
@@ -131,11 +131,7 @@ public sealed class TimeCounter : FrameworkElement
         return pixels;
     }
 
-    /// <summary>
-    /// Prepara le cifre dei prossimi secondi, una serie per fotogramma. A 60 fotogrammi al secondo il tempo avanza di 16,67 ms
-    /// ogni volta e i millesimi girerebbero sempre sulle stesse tre cifre, come se fossero bloccati: mentre scorre, il valore
-    /// mostrato è quindi spostato a caso di qualche millesimo (al massimo un quarto di passo). Da fermo è esatto.
-    /// </summary>
+    /// <summary>Prepara le cifre dei prossimi secondi, una serie per fotogramma (quali, lo decide <see cref="TimeDigits.Upcoming"/>).</summary>
     private void Schedule(CompositorLayer target)
     {
         scheduled = motion;
@@ -147,16 +143,8 @@ public sealed class TimeCounter : FrameworkElement
 
         var (frameTime, frameSeconds) = target.NextFrame();
         double perFrame = frameSeconds * Stopwatch.Frequency;
-        var rows = new List<int[]>();
-        double previous = motion.At(frameTime) / sampleRate;
-        for (int i = 0; i * frameSeconds < ScheduleSeconds; i++)
-        {
-            double time = motion.At(frameTime + (long)(i * perFrame)) / sampleRate;
-            double next = motion.At(frameTime + (long)((i + 1) * perFrame)) / sampleRate;
-            double spread = Math.Max(0, Math.Min(time - previous, next - time)) * 0.48; // zero dove si ferma o ricomincia
-            rows.Add(Digits(time + (Random.Shared.NextDouble() - 0.5) * spread));
-            previous = time;
-        }
+        var rows = TimeDigits.Upcoming(motion, frameTime, perFrame, (int)Math.Ceiling(ScheduleSeconds / frameSeconds), Random.Shared)
+            .Select(frame => Digits(frame / sampleRate)).ToList();
 
         // Ogni serie vale da mezzo fotogramma prima a mezzo dopo, così l'istante in cui Windows la guarda non è mai sul confine.
         target.SetCounterDigits(frameTime - (long)(perFrame / 2), frameSeconds, rows);
@@ -164,30 +152,11 @@ public sealed class TimeCounter : FrameworkElement
     }
 
     private int[] Digits(double seconds) =>
-        Format(Milliseconds(seconds)).Where((_, i) => pattern[i] == '0').Select(c => c == ' ' ? Blank : c - '0').ToArray();
+        TimeDigits.Format(seconds, pattern).Where((_, i) => pattern[i] == '0').Select(c => c == ' ' ? Blank : c - '0').ToArray();
 
     // ================================================================ testo
 
-    /// <summary>La forma dipende dalla durata del brano: così, passando i 10 minuti, le cifre non si spostano.</summary>
-    private static string PatternFor(double totalSeconds) => totalSeconds switch
-    {
-        >= 36000 => "00:00:00.000",
-        >= 3600 => "0:00:00.000",
-        >= 600 => "00:00.000",
-        _ => "0:00.000",
-    };
-
-    private static long Milliseconds(double seconds) => (long)Math.Floor(Math.Max(0, seconds) * 1000 + 1e-6);
-
-    /// <summary>Il tempo nella forma del brano; le prime cifre, se non servono, sono spazi.</summary>
-    private string Format(long milliseconds)
-    {
-        long minutes = milliseconds / 60000;
-        string text = pattern.Length > 9
-            ? $"{minutes / 60}:{minutes % 60:00}:{milliseconds / 1000 % 60:00}.{milliseconds % 1000:000}"
-            : $"{minutes}:{milliseconds / 1000 % 60:00}.{milliseconds % 1000:000}";
-        return text.Length > pattern.Length ? text[^pattern.Length..] : text.PadLeft(pattern.Length);
-    }
+    private string TimeNow() => TimeDigits.Format(motion.At(Stopwatch.GetTimestamp()) / sampleRate, pattern);
 
     private FormattedText Text(string text) => new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Font, FontSize,
         TextElement.GetForeground(this), VisualTreeHelper.GetDpi(this).PixelsPerDip);
@@ -202,7 +171,7 @@ public sealed class TimeCounter : FrameworkElement
     {
         if (pattern.Length == 0)
             return;
-        drawnTime = layer is null ? Format(Milliseconds(motion.At(Stopwatch.GetTimestamp()) / sampleRate)) : pattern.Replace('0', ' ');
+        drawnTime = layer is null ? TimeNow() : pattern.Replace('0', ' ');
         dc.DrawText(Text(drawnTime + total), new Point());
     }
 
@@ -210,7 +179,7 @@ public sealed class TimeCounter : FrameworkElement
 
     private void RedrawIfChanged()
     {
-        if (pattern.Length > 0 && Format(Milliseconds(motion.At(Stopwatch.GetTimestamp()) / sampleRate)) != drawnTime)
+        if (pattern.Length > 0 && TimeNow() != drawnTime)
             InvalidateVisual();
     }
 

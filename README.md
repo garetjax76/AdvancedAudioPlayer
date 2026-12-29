@@ -45,10 +45,12 @@ dotnet run --project tools/CdProbe -- E
 | `src/CdWave.Player/Shell/` | Shell di Windows: icone, nomi, tipi di file, durata, tag (titolo, artista, album, anno, traccia, genere), Accesso rapido, "Proprietà", impostazioni di Esplora. |
 | `src/CdWave.Player/CdLibrary.cs` | Lettori e tracce CD condivisi: una lettura alla volta, precaricamento delle tracce successive, limite di memoria (un quarto della RAM, tra 300 MB e 1,2 GB). |
 | `src/CdWave.Player/CdRipper.cs`, `RipWindow` | Rip del CD in WAV 44,1 kHz 16 bit, un file per traccia ("01 - Titolo.wav"). |
-| `src/CdWave.Player/` | `MainWindow` (menu, barra degli strumenti, albero e playlist a sinistra, brano a destra), `WaveformView`, `AudioPlayer` (WASAPI condiviso, segue il dispositivo predefinito di Windows), `AppSettings`. |
+| `src/CdWave.Player/` | `MainWindow` (menu, barra degli strumenti, albero e playlist a sinistra, brano a destra), `WaveformView`, `AudioPlayer` (WASAPI condiviso, segue il dispositivo predefinito di Windows), `HeardPosition` (quale punto del brano si sta sentendo, pezzo per pezzo), `AppSettings`. |
 | `src/CdWave.Player/CompositorLayer.cs`, `PlayheadClock.cs`, `TimeCounter.cs` | Barra e tempo di riproduzione fluidi: forma d'onda e linee affidate al compositore di Windows (DirectComposition), che muove la barra da solo; `PlayheadClock` ne prepara la corsa e la tiene al passo con l'audio. `TimeCounter` gli dà le cifre da mostrare a ogni fotogramma. Se il compositore non è disponibile si disegna tutto con WPF. |
 | `src/CdWave.Player/AudioSaver.cs` | Salvataggio in WAV, AIFF, FLAC, MP3, M4A/AAC, WMA (gli ultimi con i codificatori di Windows). `FlacInfo` legge la durata esatta dei FLAC. |
 | `src/CdWave.Player/Assets/aap.ico` | Icona (orso polare con cuffie verdi, senza sfondo), generata da `tools/IconGen`. |
+| `tests/CdWave.Tests/` | Prove della logica: barra, conteggio, posizione che si sta sentendo, montaggio, ripetizione, velocità, note di rilascio. |
+| `tests/ScreenCheck/` | Prove dallo schermo: apre AAP, legge i pixel e il suono in uscita e controlla fluidità, pausa, ripresa, ripetizione, lettura da CD (simulata), CPU. |
 | `tools/CdProbe/` | Prova da riga di comando: stampa la TOC e misura la velocità di lettura. |
 | `tools/IconGen/` | Disegna l'icona e crea il `.ico`: `dotnet run --project tools/IconGen -- src/CdWave.Player/Assets/aap.ico anteprima.png` |
 ## Come funziona il montaggio
@@ -126,13 +128,28 @@ Il programma gira in **istanza singola**: con la finestra già aperta, un CD ins
 vengono aperti nella finestra esistente.
 
 
+## Prove
+
+```bash
+dotnet test tests/CdWave.Tests -c Release                      # logica: pochi secondi, senza finestre
+dotnet run --project tests/ScreenCheck -c Release              # schermo: circa un minuto
+dotnet run --project tests/ScreenCheck -c Release -- pausa cd  # solo alcune: barra conteggio pausa ab cpu cd suono
+```
+
+Le prove dallo schermo vogliono lo schermo acceso e sbloccato e la finestra di prova (in alto a sinistra) non coperta; se il PC sta
+suonando altro, quelle del suono vengono saltate. Usano impostazioni e playlist proprie (`AAP_DATA=<cartella>`), quindi non toccano
+quelle vere. Un CD vero va comunque provato a mano.
+
+Quando si corregge un difetto si aggiunge la prova che lo avrebbe trovato, e si controlla che fallisca rimettendo il difetto.
+
 ## Pubblicare una nuova versione
 
 Installer e aggiornamenti sono fatti con [Velopack](https://velopack.io); li crea la GitHub Action `.github/workflows/release.yml`.
 
 1. scrivi le note in `release-notes/v1.2.3.md`: titolo `##` ed elenco compaiono anche nel programma (menu ? → Novità), il resto solo sulla pagina della release;
 2. aggiorna `<Version>` in `src/CdWave.Player/CdWave.Player.csproj` (serve solo per le build locali: la Action usa quella del tag);
-3. `git commit` e poi `git tag v1.2.3` e `git push origin main v1.2.3`.
+3. lancia le prove (sezione qui sopra): quelle della logica le ripete la Action, e se falliscono non pubblica niente;
+4. `git commit` e poi `git tag v1.2.3` e `git push origin main v1.2.3`.
 
 La Action compila, crea `AdvancedAudioPlayer-win-Setup.exe`, il pacchetto portable e i pacchetti di aggiornamento (anche "delta",
 con le sole differenze rispetto alla versione precedente) e pubblica la release. Le copie installate la trovano al successivo avvio.

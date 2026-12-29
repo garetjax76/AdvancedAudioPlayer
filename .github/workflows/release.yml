@@ -37,6 +37,10 @@ jobs:
           $notes = "release-notes/${{ github.ref_name }}.md"
           if (Test-Path $notes) { "notes=$notes" >> $env:GITHUB_OUTPUT }
 
+      # Se una prova fallisce non si pubblica niente. (Quelle dallo schermo vanno lanciate a mano prima del tag: vedi README.)
+      - name: Prove della logica
+        run: dotnet test tests/CdWave.Tests -c Release
+
       - name: Compila
         run: >
           dotnet publish src/CdWave.Player -c Release -r win-x64 --self-contained false -o publish

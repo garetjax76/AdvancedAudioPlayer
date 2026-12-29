@@ -28,7 +28,7 @@ public partial class MainWindow : Window
     private static readonly Brush DimText = Frozen(new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA)));
 
     private readonly string? startArgument;
-    private readonly AudioPlayer player = new();
+    internal readonly AudioPlayer player = new();
     private readonly CdLibrary cds = new();
     private readonly AppSettings settings = AppSettings.Load();
     private readonly DispatcherTimer timer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
@@ -41,7 +41,7 @@ public partial class MainWindow : Window
     private AudioRef? loaded;
     private PlaylistItem? playlistItem; // la voce di playlist da cui è stato aperto (null = dall'albero)
     private IAudioSource? source;
-    private EditTimeline? timeline;
+    internal EditTimeline? timeline;
     private CancellationTokenSource? itemCts;
 
     // Appunti interni: audio copiato in memoria, indipendente dal brano da cui viene.
@@ -332,24 +332,17 @@ public partial class MainWindow : Window
         Load(audio, fromPlaylist);
     }
 
-    private void Load(AudioRef audio, PlaylistItem? fromPlaylist)
+    internal void Load(AudioRef audio, PlaylistItem? fromPlaylist)
     {
         UnloadCurrent();
         try
         {
-            source = audio.IsCd
+            StartSource(audio.IsCd
                 ? new CdAudioSource(cds.Acquire(audio.Drive!, audio.Track!), ownsCache: false)
-                : OpenFile(audio.FilePath!);
-            timeline = new EditTimeline(source);
-            itemCts = new CancellationTokenSource();
+                : OpenFile(audio.FilePath!));
             loaded = audio;
             playlistItem = fromPlaylist ?? Playlist.Find(audio.Key);
             Playlist.SetCurrent(playlistItem);
-            WaveView.Timeline = timeline;
-            player.Open(new TimelineWaveStream(timeline));
-            playhead.Jump(0);
-            UpdateLoop();
-            EmptyHint.Visibility = Visibility.Collapsed;
             ShowHeader(audio, audio.IsCd ? MusicTags.FromCdText(audio.Drive!, audio.Track!) : null);
             if (!audio.IsCd)
                 _ = LoadTagsAsync(audio);
@@ -359,6 +352,19 @@ public partial class MainWindow : Window
             UnloadCurrent();
             StatusText.Text = $"Impossibile aprire {audio.Title}: {ex.Message}";
         }
+    }
+
+    /// <summary>Mostra e fa suonare una sorgente (nelle prove, anche una finta traccia CD in lettura).</summary>
+    internal void StartSource(IAudioSource audio)
+    {
+        source = audio;
+        timeline = new EditTimeline(source);
+        itemCts = new CancellationTokenSource();
+        WaveView.Timeline = timeline;
+        player.Open(new TimelineWaveStream(timeline));
+        playhead.Jump(0);
+        UpdateLoop();
+        EmptyHint.Visibility = Visibility.Collapsed;
     }
 
     private static IAudioSource OpenFile(string path)
@@ -383,7 +389,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void UnloadCurrent()
+    internal void UnloadCurrent()
     {
         itemCts?.Cancel();
         itemCts = null;
@@ -454,7 +460,7 @@ public partial class MainWindow : Window
     }
     // ================================================================ riproduzione
 
-    private void Play()
+    internal void Play()
     {
         if (timeline is null)
         {
@@ -480,9 +486,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Pausa: la barra di riproduzione resta lì, il cursore no (si sposta solo con il mouse).</summary>
-    private void Pause()
+    internal void Pause()
     {
-        player.Pause(WaveView.PlayFrame);
+        player.Pause(WaveView.StopFrame);
         ShowTime(); // subito, non al prossimo giro del timer
     }
 
@@ -495,7 +501,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Stop: ferma e riporta all'inizio la barra di riproduzione (il cursore resta dov'è).</summary>
-    private void Stop()
+    internal void Stop()
     {
         Pause();
         MovePlayheadTo(0);
@@ -548,7 +554,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Sposta la barra di riproduzione (non il cursore, che si sposta solo con il mouse).</summary>
-    private void MovePlayheadTo(long frame)
+    internal void MovePlayheadTo(long frame)
     {
         if (timeline is not { } tl)
             return;
@@ -603,7 +609,7 @@ public partial class MainWindow : Window
         player.SetLoop(activeLoop?.Start, activeLoop?.End);
     }
 
-    private void ToggleAb()
+    internal void ToggleAb()
     {
         AbButton.IsChecked = AbButton.IsChecked != true;
         UpdateLoop();
@@ -615,8 +621,8 @@ public partial class MainWindow : Window
     {
         UpdateLoop(); // la selezione può cambiare mentre suona
         var tl = timeline;
-        bool buffering = player.Stream is TimelineWaveStream { IsBuffering: true };
-        if (tl is not null && playhead.Update(player.PlayFrame, player.IsPlaying && !buffering, tl.SampleRate * player.Speed, activeLoop, tl.FrameCount))
+        bool buffering = player.Stream is { IsBuffering: true };
+        if (tl is not null && playhead.Update(player.PlayFrame, player.IsPlaying && !buffering, tl.SampleRate * player.Speed, activeLoop, tl.FrameCount, () => WaveView.StopFrame))
             WaveView.Motion = playhead.Motion;
         long frame = WaveView.PlayFrame;
         if (player.IsPlaying)

@@ -231,6 +231,21 @@ public sealed class WaveformView : FrameworkElement
     /// <summary>Dove si trova adesso la barra di riproduzione.</summary>
     public long PlayFrame => (long)motion.At(Stopwatch.GetTimestamp());
 
+    /// <summary>
+    /// Dove fermare la barra adesso. Windows prepara i fotogrammi in anticipo: quando si preme Pausa quello in arrivo ha già
+    /// la barra un po' più avanti, e fermandola al punto di questo istante la si vedrebbe tornare indietro.
+    /// </summary>
+    public long StopFrame
+    {
+        get
+        {
+            long time = Stopwatch.GetTimestamp();
+            if (ReadyLayer is not null)
+                WithLayer(l => time = Math.Max(time, l.NextFrame().Time));
+            return (long)motion.At(time);
+        }
+    }
+
     /// <summary>La corsa della barra di riproduzione: si dà una volta, poi si muove da sola.</summary>
     public PlayheadMotion Motion
     {
@@ -501,6 +516,14 @@ public sealed class WaveformView : FrameworkElement
             DropLayer();
             Dispatcher.InvokeAsync(InvalidateVisual);
         }
+    }
+
+    /// <summary>Disegna tutto con WPF, come dove il compositore non c'è (per le prove).</summary>
+    internal void DisableCompositor()
+    {
+        layerFailures = int.MaxValue;
+        DropLayer();
+        InvalidateVisual();
     }
 
     private void DropLayer()
@@ -942,7 +965,7 @@ public sealed class WaveformView : FrameworkElement
 
     private void ClampView() => viewStart = Math.Clamp(viewStart, 0, Math.Max(0, FrameCount - viewLength));
 
-    private double FrameToX(long frame) => (frame - viewStart) * ActualWidth / viewLength;
+    internal double FrameToX(long frame) => (frame - viewStart) * ActualWidth / viewLength;
 
     private long XToFrameRaw(double x) => viewStart + (long)(x / Math.Max(1, ActualWidth) * viewLength);
 
