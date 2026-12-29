@@ -222,12 +222,19 @@ public sealed class WaveformView : FrameworkElement
         }
     }
 
+    /// <summary>Il livello del compositore quando è in uso (lo condivide il tempo di riproduzione), altrimenti null.</summary>
+    internal CompositorLayer? ReadyLayer => timeline is not null && layer is not null && waveTarget.Layer == layer ? layer : null;
+
+    /// <summary>Usa il livello; se dà errore si torna a WPF come per la forma d'onda.</summary>
+    internal void UseLayer(Action<CompositorLayer> action) => WithLayer(action);
+
     /// <summary>Dove si trova adesso la barra di riproduzione.</summary>
     public long PlayFrame => (long)motion.At(Stopwatch.GetTimestamp());
 
     /// <summary>La corsa della barra di riproduzione: si dà una volta, poi si muove da sola.</summary>
     public PlayheadMotion Motion
     {
+        get => motion;
         set
         {
             motion = value;

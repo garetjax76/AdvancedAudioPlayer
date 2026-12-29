@@ -364,7 +364,7 @@
                         <TextBlock x:Name="SpeedText" Text="1.00x" Width="44" Margin="6,0,0,0" VerticalAlignment="Center"
                                    Foreground="#AAAAAA" FontFamily="Consolas" Cursor="Hand" MouseLeftButtonDown="SpeedReset" />
                     </StackPanel>
-                    <TextBlock x:Name="TimeText" FontFamily="Consolas" FontSize="16" VerticalAlignment="Center" Margin="14,0,0,4" />
+                    <local:TimeCounter x:Name="TimeText" VerticalAlignment="Center" Margin="14,0,0,4" />
                     <!-- Selezione: sempre presente (trattini se non c'è), così selezionando la riga non cambia larghezza -->
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,4" ToolTip="Selezione: inizio, fine e durata">
                         <TextBlock Text="Inizio" Foreground="#888888" VerticalAlignment="Center" />

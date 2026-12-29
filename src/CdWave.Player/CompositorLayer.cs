@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace CdWave.Player;
 
 /// <summary>
-/// Forma d'onda, linee e barra di riproduzione affidate al compositore di Windows (DirectComposition), sopra la finestra WPF.
+/// Forma d'onda, linee, barra e tempo di riproduzione affidati al compositore di Windows (DirectComposition), sopra la finestra WPF.
 /// <para>
 /// WPF ricalcola le animazioni nel programma e su alcuni PC ne porta sullo schermo solo una parte: anche una linea sola va a
 /// scatti. Qui invece si consegna a Windows la corsa della barra ("da qui, a questa velocità") ed è lui a muoverla a ogni
@@ -20,14 +20,17 @@ internal sealed unsafe class CompositorLayer : IDisposable
     private readonly List<IntPtr> owned = new();
     private readonly List<IntPtr> lineVisuals = new();
     private readonly Dictionary<uint, IntPtr> lineSurfaces = new();
-    private readonly IntPtr context, device, target, root, rootClip;
+    private readonly List<IntPtr> counterItems = new();
+    private readonly List<IntPtr> counterStrips = new();
+    private readonly IntPtr context, device, target, window, counter, root, rootClip;
     private readonly IntPtr unplayed, unplayedClip, played, playedClip, lowerLines, playhead, upperLines;
     private IntPtr unplayedSurface, playedSurface;
     private int width, height, lineWidth = 1;
     private uint playheadColor;
+    private int counterCellHeight;
     private bool visible;
 
-    public CompositorLayer(IntPtr window)
+    public CompositorLayer(IntPtr windowHandle)
     {
         try
         {
@@ -46,10 +49,14 @@ internal sealed unsafe class CompositorLayer : IDisposable
             Own(device);
 
             IntPtr created;
-            Check(((delegate* unmanaged<IntPtr, IntPtr, int, IntPtr*, int>)Method(device, 6))(device, window, 1, &created));
+            Check(((delegate* unmanaged<IntPtr, IntPtr, int, IntPtr*, int>)Method(device, 6))(device, windowHandle, 1, &created));
             target = Own(created);
 
+            window = CreateVisual();
+            counter = CreateVisual();
             root = CreateVisual();
+            AddChild(window, root, 0);
+            AddChild(window, counter, root);
             rootClip = CreateClip(root);
             unplayed = CreateVisual();
             unplayedClip = CreateClip(unplayed);
@@ -183,12 +190,123 @@ internal sealed unsafe class CompositorLayer : IDisposable
         }
     }
 
+    // ---------------------------------------------------------------- tempo di riproduzione
+
+    public void PlaceCounter(int x, int y)
+    {
+        SetFloat(counter, 4, x);
+        SetFloat(counter, 6, y);
+    }
+
+    /// <summary>
+    /// Le caselle delle cifre, a partire dalle posizioni <paramref name="cells"/>. Dietro ognuna c'è la stessa striscia di
+    /// <paramref name="rows"/> disegni uno sotto l'altro (BGRA premoltiplicato): spostandola in verticale cambia la cifra.
+    /// </summary>
+    public void SetCounterCells(IReadOnlyList<int> cells, int cellWidth, int cellHeight, uint[] strip, int rows)
+    {
+        Check(((delegate* unmanaged<IntPtr, int>)Method(counter, 18))(counter)); // RemoveAllVisuals
+        ReleaseCounter();
+        counterCellHeight = cellHeight;
+        IntPtr surface = CreateSurface(cellWidth, cellHeight * rows);
+        counterItems.Add(surface);
+        Upload(surface, strip, cellWidth, cellHeight * rows);
+
+        IntPtr below = 0;
+        foreach (int x in cells)
+        {
+            IntPtr cell, clip, content;
+            Check(((delegate* unmanaged<IntPtr, IntPtr*, int>)Method(device, 7))(device, &cell));
+            counterItems.Add(cell);
+            Check(((delegate* unmanaged<IntPtr, IntPtr*, int>)Method(device, 24))(device, &clip));
+            counterItems.Add(clip);
+            Check(((delegate* unmanaged<IntPtr, IntPtr*, int>)Method(device, 7))(device, &content));
+            counterItems.Add(content);
+            counterStrips.Add(content);
+
+            SetFloat(clip, 4, 0);
+            SetFloat(clip, 6, 0);
+            SetFloat(clip, 8, cellWidth);
+            SetFloat(clip, 10, cellHeight);
+            Check(((delegate* unmanaged<IntPtr, IntPtr, int>)Method(cell, 13))(cell, clip));
+            SetFloat(cell, 4, x);
+            SetContent(content, surface);
+            AddChild(cell, content, 0);
+            AddChild(counter, cell, below);
+            below = cell;
+        }
+    }
+
+    /// <summary>
+    /// Le cifre da mostrare, una serie (una riga della striscia per casella) ogni <paramref name="seconds"/> a partire da
+    /// <paramref name="origin"/>; l'ultima resta. Con una serie sola le cifre stanno ferme.
+    /// </summary>
+    public void SetCounterDigits(long origin, double seconds, IReadOnlyList<int[]> series)
+    {
+        for (int cell = 0; cell < counterStrips.Count; cell++)
+        {
+            int current = series[0][cell];
+            if (series.All(s => s[cell] == current))
+            {
+                SetFloat(counterStrips[cell], 6, -current * counterCellHeight);
+                continue;
+            }
+
+            IntPtr animation = CreateAnimation(origin);
+            try
+            {
+                for (int i = 0; i < series.Count; i++)
+                {
+                    if (i > 0 && series[i][cell] == current)
+                        continue;
+                    current = series[i][cell];
+                    AddStep(animation, i * seconds, -current * counterCellHeight, 0);
+                }
+
+                EndAnimation(animation, series.Count * seconds, -current * counterCellHeight);
+                SetAnimation(counterStrips[cell], 5, animation); // SetOffsetY
+            }
+            finally
+            {
+                Marshal.Release(animation);
+            }
+        }
+
+        Commit();
+    }
+
+    /// <summary>Quando Windows comporrà il prossimo fotogramma e quanto dura ognuno (al massimo 75 al secondo: oltre, uno sì e uno no).</summary>
+    public (long Time, double Seconds) NextFrame()
+    {
+        FrameStatistics statistics;
+        Check(((delegate* unmanaged<IntPtr, FrameStatistics*, int>)Method(device, 5))(device, &statistics));
+        double rate = statistics.RateDenominator == 0 ? 60 : statistics.RateNumerator / (double)statistics.RateDenominator;
+        if (rate is < 20 or > 1000)
+            rate = 60;
+        return (statistics.NextFrameTime, Math.Ceiling(rate / 75) / rate);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FrameStatistics
+    {
+        public long LastFrameTime;
+        public uint RateNumerator, RateDenominator;
+        public long CurrentTime, TimeFrequency, NextFrameTime;
+    }
+
+    private void ReleaseCounter()
+    {
+        foreach (var item in counterItems)
+            Marshal.Release(item);
+        counterItems.Clear();
+        counterStrips.Clear();
+    }
+
     public void Show(bool show)
     {
         if (show == visible)
             return;
         visible = show;
-        Check(((delegate* unmanaged<IntPtr, IntPtr, int>)Method(target, 3))(target, show ? root : 0)); // SetRoot
+        Check(((delegate* unmanaged<IntPtr, IntPtr, int>)Method(target, 3))(target, show ? window : 0)); // SetRoot
     }
 
     /// <summary>Consegna le modifiche a Windows, tutte insieme.</summary>
@@ -212,6 +330,7 @@ internal sealed unsafe class CompositorLayer : IDisposable
         foreach (var surface in lineSurfaces.Values)
             Marshal.Release(surface);
         lineSurfaces.Clear();
+        ReleaseCounter();
         Release(ref unplayedSurface);
         Release(ref playedSurface);
         if (visible && target != 0)
@@ -294,15 +413,27 @@ internal sealed unsafe class CompositorLayer : IDisposable
 
     private IntPtr CreateAnimation(long origin, IReadOnlyList<(double Time, double X, double Speed)> steps, double end, double shift)
     {
+        IntPtr animation = CreateAnimation(origin);
+        foreach (var (time, x, speed) in steps)
+            AddStep(animation, time, x + shift, speed);
+        var last = steps[^1];
+        EndAnimation(animation, end, last.X + (end - last.Time) * last.Speed + shift);
+        return animation;
+    }
+
+    private IntPtr CreateAnimation(long origin)
+    {
         IntPtr animation;
         Check(((delegate* unmanaged<IntPtr, IntPtr*, int>)Method(device, 25))(device, &animation));
         Check(((delegate* unmanaged<IntPtr, long, int>)Method(animation, 4))(animation, origin)); // SetAbsoluteBeginTime
-        foreach (var (time, x, speed) in steps)
-            Check(((delegate* unmanaged<IntPtr, double, float, float, float, float, int>)Method(animation, 5))(animation, time, (float)(x + shift), (float)speed, 0, 0)); // AddCubic
-        var last = steps[^1];
-        Check(((delegate* unmanaged<IntPtr, double, float, int>)Method(animation, 8))(animation, end, (float)(last.X + (end - last.Time) * last.Speed + shift))); // End
         return animation;
     }
+
+    private static void AddStep(IntPtr animation, double time, double value, double speed) =>
+        Check(((delegate* unmanaged<IntPtr, double, float, float, float, float, int>)Method(animation, 5))(animation, time, (float)value, (float)speed, 0, 0)); // AddCubic
+
+    private static void EndAnimation(IntPtr animation, double time, double value) =>
+        Check(((delegate* unmanaged<IntPtr, double, float, int>)Method(animation, 8))(animation, time, (float)value)); // End
 
     private static void AddChild(IntPtr parent, IntPtr child, IntPtr below) =>
         Check(((delegate* unmanaged<IntPtr, IntPtr, int, IntPtr, int>)Method(parent, 16))(parent, child, 1, below));

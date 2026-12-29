@@ -99,7 +99,9 @@ public partial class MainWindow : Window
         {
             playhead.Jump(frame);
             WaveView.Motion = playhead.Motion;
+            ShowTime();
         };
+        TimeText.Host = WaveView;
         WaveView.ClipEditRequested += OnClipEditRequested;
         player.TrackEnded += OnTrackEnded;
 
@@ -641,7 +643,7 @@ public partial class MainWindow : Window
     }
 
     private void ShowTime() =>
-        TimeText.Text = timeline is { } tl ? $"{FormatFrames(WaveView.PlayFrame, tl.SampleRate)} / {FormatFrames(tl.FrameCount, tl.SampleRate)}" : "";
+        TimeText.Show(WaveView.Motion, timeline?.SampleRate ?? 0, timeline?.FrameCount ?? 0);
 
     /// <summary>Inizio, fine e durata della selezione accanto al tempo di riproduzione.</summary>
     private void UpdateSelectionTimes(EditTimeline? tl)
