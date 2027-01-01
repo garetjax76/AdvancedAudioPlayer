@@ -1,5 +1,7 @@
 using System.IO;
 using CdWave.Core.Cd;
+using CdWave.Core.Localization;
+using CdWave.Player.Playlists;
 
 namespace CdWave.Player;
 
@@ -13,8 +15,9 @@ public static class AudioFiles
 
     public static bool IsSupported(string path) => Extensions.Contains(Path.GetExtension(path));
 
+    /// <summary>Per le finestre Apri: brani e playlist.</summary>
     public static string DialogFilter =>
-        "File audio|" + string.Join(";", Extensions.Select(e => "*" + e)) + "|Tutti i file|*.*";
+        $"{L.T("filter.audio")}|{string.Join(";", Extensions.Concat(M3u.Extensions).Select(e => "*" + e))}|{L.T("filter.all")}|*.*";
 }
 
 /// <summary>Un brano da aprire: un file oppure una traccia di un CD.</summary>
@@ -27,7 +30,7 @@ public sealed record AudioRef(string Key, string Title, string? FilePath, CdDriv
 
     public static AudioRef FromCd(CdDrive drive, CdTrack track) =>
         new(CdKey(drive.Letter, track.Number),
-            MusicTags.FromCdText(drive, track)?.Title is { } title ? $"{track.Number:00} · {title}" : $"Traccia {track.Number:00}",
+            MusicTags.FromCdText(drive, track)?.Title is { } title ? $"{track.Number:00} · {title}" : L.T("cd.track", track.Number),
             null, drive, track);
 
     public static string CdKey(char letter, int trackNumber) => $"cd:{char.ToUpperInvariant(letter)}:{trackNumber}";

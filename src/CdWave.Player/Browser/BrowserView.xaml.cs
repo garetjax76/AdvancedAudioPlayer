@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CdWave.Core.Cd;
+using CdWave.Core.Localization;
 using CdWave.Player.Shell;
 
 namespace CdWave.Player.Browser;
@@ -22,16 +23,23 @@ public partial class BrowserView : UserControl, IDisposable
     public const string CdTracksFormat = "AAP.CdTracks";
 
     private readonly ObservableCollection<FolderNode> roots = new();
-    private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly DispatcherTimer changesTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    private readonly object changesLock = new();
+    private readonly HashSet<string> dirtyFolders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<(string Old, string New)> renames = new();
+    private volatile HashSet<string> loadedFolders = new(StringComparer.OrdinalIgnoreCase);
+    private FolderChanges? changes;
+    private bool everythingDirty;
+    private bool applyingChanges;
+    private long lastUnwatchedRefresh;
     private FolderNode quickAccessNode = null!;
     private FolderNode thisPcNode = null!;
-    private string thisPcName = "Questo PC";
+    private string thisPcName = L.T("tree.thisPc");
+    private FolderNode? selectedNode;
     private FolderNode? lastAudioNode;
     private FolderNode? contextNode;
     private FolderNode? dragNode;
     private Point dragStart;
-    private FileSystemWatcher? watcher;
-    private string? watchedFolder;
     private bool suppressSelection;
     private int revealId;
 
@@ -39,11 +47,10 @@ public partial class BrowserView : UserControl, IDisposable
     {
         InitializeComponent();
         FolderTree.ContextMenu = new ContextMenu();
-        refreshTimer.Tick += (_, _) =>
+        changesTimer.Tick += (_, _) =>
         {
-            refreshTimer.Stop();
-            if (watchedFolder is not null)
-                _ = RefreshFolderAsync(watchedFolder);
+            changesTimer.Stop();
+            _ = ApplyChangesAsync();
         };
         BuildTree();
         FolderTree.ItemsSource = roots;
@@ -58,11 +65,23 @@ public partial class BrowserView : UserControl, IDisposable
     /// <summary>"Aggiungi alla playlist" dal menu o da una cartella intera.</summary>
     public event Action<IReadOnlyList<AudioRef>>? AddToPlaylist;
 
-    /// <summary>"Rippa CD in WAV" su un'unità CD.</summary>
+    /// <summary>"Rippa CD…" su un'unità CD.</summary>
     public event Action<CdDrive>? RipRequested;
 
     /// <summary>Lettori CD condivisi con playlist e riproduzione (va impostato prima dell'uso).</summary>
     public CdLibrary Cds { get; set; } = null!;
+
+    /// <summary>Da chi sapere che file e cartelle sono cambiati (condiviso tra le finestre).</summary>
+    public FolderChanges? Changes
+    {
+        get => changes;
+        set
+        {
+            Subscribe(false);
+            changes = value;
+            Subscribe(true);
+        }
+    }
 
     /// <summary>Cartella del nodo selezionato (null = Questo PC).</summary>
     public string? CurrentFolder { get; private set; }
@@ -99,7 +118,7 @@ public partial class BrowserView : UserControl, IDisposable
 
         if (kind == 0)
         {
-            AddressBox.Text = $"Percorso non trovato: {path}";
+            AddressBox.Text = L.T("tree.pathNotFound", path);
             return;
         }
 
@@ -126,6 +145,12 @@ public partial class BrowserView : UserControl, IDisposable
             node.IsExpanded = true;
             await node.EnsureChildrenAsync();
             var next = ClosestAncestor(node.Children, path);
+            if (next is null)
+            {
+                await node.ReloadAsync(); // appena creata: l'albero non l'ha ancora vista
+                next = ClosestAncestor(node.Children, path);
+            }
+
             if (next is null)
                 break; // cartella nascosta o non leggibile: ci si ferma all'ultima trovata
             node = next;
@@ -161,8 +186,12 @@ public partial class BrowserView : UserControl, IDisposable
     }
 
     /// <summary>Rilegge una cartella già caricata nell'albero (es. dopo aver salvato un file lì).</summary>
-    public Task RefreshFolderAsync(string folder) =>
-        FindLoaded(folder) is { } node ? node.ReloadAsync() : Task.CompletedTask;
+    public async Task RefreshFolderAsync(string folder)
+    {
+        // Può comparire due volte: in Accesso rapido e sotto Questo PC.
+        foreach (var node in Nodes().Where(n => n.IsLoaded && n.Kind != NodeKind.Group && SamePath(n.Path, folder)).ToList())
+            await node.ReloadAsync();
+    }
 
     /// <summary>Le tracce audio di un'unità CD (apre il lettore e rilegge la TOC).</summary>
     public async Task<CdDrive?> OpenCdAsync(char letter)
@@ -194,11 +223,11 @@ public partial class BrowserView : UserControl, IDisposable
             NodeKind.Group => null,
             _ => node.Path,
         };
+        selectedNode = node;
         CurrentFolder = folder;
         NodeSelected?.Invoke(node);
         AddressBox.Text = node.Kind == NodeKind.File ? node.Path : folder ?? (node == quickAccessNode ? node.Name : thisPcName);
         UpButton.IsEnabled = node.Parent is not null;
-        Watch(node.Kind == NodeKind.CdTrack || node.Kind == NodeKind.CdDrive ? null : folder);
 
         if (node.IsAudio)
         {
@@ -209,20 +238,21 @@ public partial class BrowserView : UserControl, IDisposable
     }
 
     /// <summary>Un nodo già caricato con questa chiave (percorso o traccia CD), cercato in tutto l'albero.</summary>
-    private FolderNode? FindLoaded(string key)
+    private FolderNode? FindLoaded(string key) => Nodes().FirstOrDefault(node =>
+        node.Kind != NodeKind.Placeholder && node.Kind != NodeKind.Group && node.Key.Equals(key, StringComparison.OrdinalIgnoreCase)
+        && (node.Parent?.Parent is not null || node.Parent == thisPcNode || node.IsAudio));
+
+    /// <summary>Tutti i nodi già caricati.</summary>
+    private IEnumerable<FolderNode> Nodes()
     {
         var stack = new Stack<FolderNode>(roots);
         while (stack.Count > 0)
         {
             var node = stack.Pop();
-            if (node.Kind != NodeKind.Placeholder && node.Kind != NodeKind.Group && node.Key.Equals(key, StringComparison.OrdinalIgnoreCase)
-                && (node.Parent?.Parent is not null || node.Parent == thisPcNode || node.IsAudio))
-                return node;
+            yield return node;
             foreach (var child in node.Children)
                 stack.Push(child);
         }
-
-        return null;
     }
 
     private static FolderNode? ClosestAncestor(IEnumerable<FolderNode> nodes, string path) =>
@@ -261,10 +291,12 @@ public partial class BrowserView : UserControl, IDisposable
 
     private void BuildTree()
     {
-        quickAccessNode = new FolderNode(NodeKind.Group, "Accesso rapido", null, LoadQuickAccessAsync);
-        thisPcNode = new FolderNode(NodeKind.Group, thisPcName, null, LoadThisPcAsync);
+        quickAccessNode = new FolderNode(NodeKind.Group, L.T("tree.quickAccess"), null, _ => LoadQuickAccessAsync());
+        thisPcNode = new FolderNode(NodeKind.Group, thisPcName, null, _ => LoadThisPcAsync());
         roots.Add(quickAccessNode);
         roots.Add(thisPcNode);
+        foreach (var root in roots)
+            root.BranchChanged += RememberLoadedFolders;
         quickAccessNode.IsExpanded = true;
         thisPcNode.IsExpanded = true;
 
@@ -301,30 +333,32 @@ public partial class BrowserView : UserControl, IDisposable
         {
             var node = FolderNode.ForDrive(drive, LoadCdAsync);
             nodes.Add(node);
-            // Nome e icona veri in background: un'unità di rete irraggiungibile può metterci secondi.
-            _ = Task.Run(() =>
-            {
-                if (ShellIcons.ForPath(node.Path!) is { } icon)
-                    node.Icon = icon;
-                if (ShellInfo.DisplayName(node.Path!) is { } name)
-                    node.Name = name;
-            });
+            _ = Task.Run(() => ShowDriveNames(node)); // un'unità di rete irraggiungibile può metterci secondi
         }
 
         return nodes;
     });
+
+    /// <summary>Nome e icona veri di un'unità, in background.</summary>
+    private static void ShowDriveNames(FolderNode node)
+    {
+        if (ShellIcons.ForPath(node.Path!) is { } icon)
+            node.Icon = icon;
+        if (ShellInfo.DisplayName(node.Path!) is { } name)
+            node.Name = name;
+    }
 
     /// <summary>Le tracce di un CD audio (con i titoli del CD-Text), o i file se è un disco dati.</summary>
     private async Task<List<FolderNode>> LoadCdAsync(string root)
     {
         var nodes = new List<FolderNode>();
         var drive = await OpenCdAsync(root[0]);
+        if (FindLoaded(root) is { } cdNode)
+            cdNode.Detail = drive?.CdText?.AlbumTitle ?? "";
         if (drive is not null)
         {
             var audio = drive.Tracks.Where(t => t.IsAudio).ToList();
             nodes.AddRange(audio.Select(t => FolderNode.ForCdTrack(drive, t)));
-            if (FindLoaded(root) is { } cdNode && drive.CdText?.AlbumTitle is { } album)
-                cdNode.Detail = album;
             if (audio.Count == drive.Tracks.Count)
                 return nodes; // solo audio: i file .cda di Windows non servono
         }
@@ -343,7 +377,8 @@ public partial class BrowserView : UserControl, IDisposable
 
     private void FolderTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (!suppressSelection && e.NewValue is FolderNode node)
+        // Lo stesso nodo può essere selezionato di nuovo da WPF quando l'albero si aggiorna: non va riaperto.
+        if (!suppressSelection && e.NewValue is FolderNode node && node != selectedNode)
             OnNodeSelected(node, notify: true);
     }
 
@@ -390,16 +425,16 @@ public partial class BrowserView : UserControl, IDisposable
         switch (node.Kind)
         {
             case NodeKind.File or NodeKind.CdTrack:
-                menu.Items.Add(CreateMenuItem("Riproduci", () => AudioActivated?.Invoke(node.ToAudioRef()!), "", bold: true));
-                menu.Items.Add(CreateMenuItem("Aggiungi alla playlist", () => AddToPlaylist?.Invoke([node.ToAudioRef()!]), ""));
+                menu.Items.Add(CreateMenuItem(L.T("menu.play"), () => AudioActivated?.Invoke(node.ToAudioRef()!), "", bold: true));
+                menu.Items.Add(CreateMenuItem(L.T("menu.addToPlaylist"), () => AddToPlaylist?.Invoke([node.ToAudioRef()!]), ""));
                 break;
             case NodeKind.CdDrive:
-                menu.Items.Add(CreateMenuItem("Aggiungi tutte le tracce alla playlist", () => _ = AddCdAsync(node.Path![0]), "", bold: true));
-                menu.Items.Add(CreateMenuItem("Rippa CD in WAV…", () => _ = RipAsync(node.Path![0]), ""));
+                menu.Items.Add(CreateMenuItem(L.T("menu.addAllTracks"), () => _ = AddCdAsync(node.Path![0]), "", bold: true));
+                menu.Items.Add(CreateMenuItem(L.T("menu.rip"), () => _ = RipAsync(node.Path![0]), ""));
                 break;
             default:
-                menu.Items.Add(CreateMenuItem("Aggiungi i file audio alla playlist", () => _ = AddFolderAsync(node.Path!, recursive: false), "", bold: true));
-                menu.Items.Add(CreateMenuItem("Aggiungi anche le sottocartelle", () => _ = AddFolderAsync(node.Path!, recursive: true), ""));
+                menu.Items.Add(CreateMenuItem(L.T("menu.addAudioFiles"), () => _ = AddFolderAsync(node.Path!, recursive: false), "", bold: true));
+                menu.Items.Add(CreateMenuItem(L.T("menu.addSubfolders"), () => _ = AddFolderAsync(node.Path!, recursive: true), ""));
                 break;
         }
 
@@ -408,16 +443,16 @@ public partial class BrowserView : UserControl, IDisposable
             menu.Items.Add(new Separator());
             if (node.Kind == NodeKind.File)
             {
-                menu.Items.Add(CreateMenuItem("Apri con l'app predefinita", () => ShellActions.Open(path)));
-                menu.Items.Add(CreateMenuItem("Mostra in Esplora risorse", () => ShellActions.ShowInExplorer(path), ""));
+                menu.Items.Add(CreateMenuItem(L.T("menu.openDefaultApp"), () => ShellActions.Open(path)));
+                menu.Items.Add(CreateMenuItem(L.T("menu.showInExplorer"), () => ShellActions.ShowInExplorer(path), ""));
             }
             else
             {
-                menu.Items.Add(CreateMenuItem("Apri in Esplora risorse", () => ShellActions.Open(path), ""));
+                menu.Items.Add(CreateMenuItem(L.T("menu.openInExplorer"), () => ShellActions.Open(path), ""));
             }
 
-            menu.Items.Add(CreateMenuItem("Copia percorso", () => Clipboard.SetText(path), ""));
-            menu.Items.Add(CreateMenuItem("Proprietà", () => ShellActions.ShowProperties(path), ""));
+            menu.Items.Add(CreateMenuItem(L.T("menu.copyPath"), () => Clipboard.SetText(path), ""));
+            menu.Items.Add(CreateMenuItem(L.T("menu.properties"), () => ShellActions.ShowProperties(path), ""));
         }
     }
 
@@ -439,7 +474,7 @@ public partial class BrowserView : UserControl, IDisposable
         if (await OpenCdAsync(letter) is { } drive)
             RipRequested?.Invoke(drive);
         else
-            MessageBox.Show(Window.GetWindow(this)!, "Nessun CD audio nell'unità.", AppInfo.Name, MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(Window.GetWindow(this)!, L.T("cd.noneInDrive"), AppInfo.Name, MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     // ---------------------------------------------------------------- trascinamento verso playlist ed Esplora risorse
@@ -564,44 +599,175 @@ public partial class BrowserView : UserControl, IDisposable
 
     private void RefreshButton_Click(object sender, RoutedEventArgs e) => Refresh();
 
-    /// <summary>Aggiornamento automatico della cartella selezionata (file aggiunti, salvati, cancellati).</summary>
-    private void Watch(string? folder)
+    // ================================================================ modifiche fatte fuori da AAP
+
+    private void Subscribe(bool on)
     {
-        if (SamePath(folder, watchedFolder))
+        if (changes is null)
             return;
-        watcher?.Dispose();
-        watcher = null;
-        watchedFolder = folder;
+        if (on)
+        {
+            changes.Changed += OnPathChanged;
+            changes.Renamed += OnPathRenamed;
+            changes.FolderUpdated += OnFolderUpdated;
+            changes.DrivesChanged += OnDrivesChanged;
+            changes.MediaChanged += OnMediaChanged;
+        }
+        else
+        {
+            changes.Changed -= OnPathChanged;
+            changes.Renamed -= OnPathRenamed;
+            changes.FolderUpdated -= OnFolderUpdated;
+            changes.DrivesChanged -= OnDrivesChanged;
+            changes.MediaChanged -= OnMediaChanged;
+        }
+    }
+
+    /// <summary>Le cartelle di cui si vede il contenuto: il resto del disco non interessa. Letto anche da altri thread.</summary>
+    private void RememberLoadedFolders() => loadedFolders = Nodes()
+        .Where(n => n.IsLoaded && n.Kind is NodeKind.Folder or NodeKind.Drive)
+        .Select(n => n.Path!.TrimEnd(Path.DirectorySeparatorChar))
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private bool IsFolderLoaded(string folder) => loadedFolders.Contains(folder.TrimEnd(Path.DirectorySeparatorChar));
+
+    private void OnPathChanged(string path)
+    {
+        if (Path.GetDirectoryName(path) is not { } folder)
+            return;
+        if (IsFolderLoaded(folder))
+            MarkDirty(folder);
+        else if (Path.GetExtension(path) is { } extension && (extension.Length == 0 || AudioFiles.Extensions.Contains(extension))
+                 && Path.GetDirectoryName(folder) is { } above && IsFolderLoaded(above))
+            MarkDirty(above); // la cartella può essersi riempita o svuotata: compare o sparisce la freccia
+    }
+
+    private void OnPathRenamed(string oldPath, string newPath)
+    {
+        OnPathChanged(oldPath);
+        OnPathChanged(newPath);
+        if (Path.GetDirectoryName(oldPath) is not { } folder || !IsFolderLoaded(folder) || !SamePath(folder, Path.GetDirectoryName(newPath)))
+            return;
+        lock (changesLock)
+            renames.Add((oldPath, newPath));
+    }
+
+    private void OnFolderUpdated(string? folder)
+    {
         if (folder is null)
+        {
+            lock (changesLock)
+                everythingDirty = true;
+            Dispatcher.InvokeAsync(changesTimer.Start);
+        }
+        else if (IsFolderLoaded(folder))
+        {
+            MarkDirty(folder);
+        }
+    }
+
+    private void OnDrivesChanged() => Dispatcher.InvokeAsync(() => _ = thisPcNode.ReloadAsync());
+
+    private void OnMediaChanged(string root) => Dispatcher.InvokeAsync(() =>
+    {
+        if (Nodes().FirstOrDefault(n => n.Kind is NodeKind.CdDrive or NodeKind.Drive && SamePath(n.Path, root)) is not { } node)
             return;
+        _ = Task.Run(() => ShowDriveNames(node));
+        if (node.IsLoaded)
+            _ = node.ReloadAsync();
+    });
+
+    private void MarkDirty(string folder)
+    {
+        bool first;
+        lock (changesLock)
+            first = dirtyFolders.Add(folder);
+        if (first)
+            Dispatcher.InvokeAsync(changesTimer.Start); // se è già partito non riparte: con modifiche continue si aggiorna lo stesso
+    }
+
+    private async Task ApplyChangesAsync()
+    {
+        if (applyingChanges)
+            return; // se ne accorge il giro in corso
+        applyingChanges = true;
         try
         {
-            watcher = new FileSystemWatcher(folder)
+            while (true)
             {
-                IncludeSubdirectories = false,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
-            };
-            FileSystemEventHandler changed = (_, _) => Dispatcher.InvokeAsync(() =>
-            {
-                refreshTimer.Stop();
-                refreshTimer.Start();
-            });
-            watcher.Created += changed;
-            watcher.Deleted += changed;
-            watcher.Renamed += (_, _) => changed(this, null!);
-            watcher.EnableRaisingEvents = true;
+                List<string> folders;
+                List<(string Old, string New)> moved;
+                bool all;
+                lock (changesLock)
+                {
+                    (folders, moved, all) = (dirtyFolders.ToList(), renames.ToList(), everythingDirty);
+                    dirtyFolders.Clear();
+                    renames.Clear();
+                    everythingDirty = false;
+                }
+
+                if (folders.Count == 0 && !all)
+                    return;
+
+                foreach (var (oldPath, newPath) in moved)
+                {
+                    if (await Task.Run(() => PathChange.Happened(oldPath, newPath)))
+                        RenameNodes(oldPath, newPath);
+                }
+
+                if (all)
+                    folders = loadedFolders.Select(f => f.EndsWith(':') ? f + Path.DirectorySeparatorChar : f).ToList();
+                foreach (string folder in folders)
+                    await RefreshFolderAsync(folder);
+                await Task.Delay(changesTimer.Interval);
+            }
         }
-        catch (Exception)
+        finally
         {
-            watcher?.Dispose();
-            watcher = null; // alcune unità di rete non lo supportano: si aggiorna con F5
+            applyingChanges = false;
+        }
+    }
+
+    /// <summary>Il nodo cambia nome restando dov'è, con il suo ramo aperto e la selezione; l'ordine lo sistema la rilettura della cartella.</summary>
+    private void RenameNodes(string oldPath, string newPath)
+    {
+        var nodes = Nodes().Where(n => n.Kind is NodeKind.File or NodeKind.Folder && SamePath(n.Path, oldPath)).ToList();
+        foreach (var node in nodes)
+        {
+            if (node.Kind == NodeKind.Folder || AudioFiles.Extensions.Contains(Path.GetExtension(newPath)))
+                node.MoveTo(newPath);
+        }
+
+        if (nodes.Count == 0)
+            return;
+        RememberLoadedFolders();
+        if (CurrentFolder is { } folder && PathChange.Apply(folder, oldPath, newPath) is { } current)
+            CurrentFolder = current;
+        if (!AddressBox.IsKeyboardFocused && PathChange.Apply(AddressBox.Text, oldPath, newPath) is { } shown)
+            AddressBox.Text = shown;
+    }
+
+    /// <summary>
+    /// Rilegge le cartelle aperte delle unità di cui non si vede ogni modifica (rete, USB).
+    /// Da chiamare quando si torna ad AAP da un altro programma.
+    /// </summary>
+    public void RefreshUnwatched()
+    {
+        if (changes is null || Environment.TickCount64 - lastUnwatchedRefresh < 2000)
+            return;
+        lastUnwatchedRefresh = Environment.TickCount64;
+        var watched = changes.WatchedRoots;
+        foreach (var node in Nodes().Where(n => n.IsLoaded && n.IsExpanded && n.Kind is NodeKind.Folder or NodeKind.Drive).ToList())
+        {
+            if (!watched.Contains(Path.GetPathRoot(node.Path!)!, StringComparer.OrdinalIgnoreCase))
+                _ = node.ReloadAsync();
         }
     }
 
     public void Dispose()
     {
-        refreshTimer.Stop();
-        watcher?.Dispose();
+        changesTimer.Stop();
+        Changes = null;
     }
 
     // ================================================================ utilità

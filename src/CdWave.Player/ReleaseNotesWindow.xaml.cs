@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using CdWave.Core.Localization;
 
 namespace CdWave.Player;
 
@@ -30,7 +31,7 @@ public partial class ReleaseNotesWindow : Window
         if (!latest)
             NotesPanel.Children.Add(new Border { Height = 1, Background = LineBrush, Margin = new Thickness(0, 8, 0, 14) });
 
-        NotesPanel.Children.Add(new TextBlock { Text = $"Versione {notes.Version}", Foreground = VersionBrush, FontWeight = FontWeights.SemiBold });
+        NotesPanel.Children.Add(new TextBlock { Text = L.T("about.version", notes.Version), Foreground = VersionBrush, FontWeight = FontWeights.SemiBold });
         NotesPanel.Children.Add(new TextBlock
         {
             Text = notes.Title,

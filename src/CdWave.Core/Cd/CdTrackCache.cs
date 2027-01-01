@@ -36,7 +36,7 @@ public sealed class CdTrackCache : IDisposable
     public CdTrackCache(CdDrive drive, CdTrack track)
     {
         if (!track.IsAudio)
-            throw new ArgumentException("La traccia non è audio.", nameof(track));
+            throw new ArgumentException("Not an audio track", nameof(track));
 
         this.drive = drive;
         Track = track;

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using CdWave.Core.Localization;
 
 namespace CdWave.Player.Playlists;
 
@@ -28,7 +29,7 @@ public sealed class PlaylistItem : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public string? FilePath { get; private init; }
+    public string? FilePath { get; private set; }
 
     public char? CdLetter { get; private init; }
 
@@ -69,7 +70,7 @@ public sealed class PlaylistItem : INotifyPropertyChanged
         }
     }
 
-    public string ModifiedText => Modified is { } m ? m.ToString("dd/MM/yyyy HH:mm") : "";
+    public string ModifiedText => Modified is { } m ? m.ToString("g") : "";
 
     /// <summary>Posizione (1, 2, …) mostrata nella prima colonna.</summary>
     public int Number
@@ -95,12 +96,20 @@ public sealed class PlaylistItem : INotifyPropertyChanged
         new(title ?? Path.GetFileNameWithoutExtension(path)) { FilePath = Path.GetFullPath(path), duration = duration };
 
     public static PlaylistItem ForCd(char letter, int track, string? title = null, TimeSpan? duration = null) =>
-        new(title ?? $"Traccia {track:00}") { CdLetter = char.ToUpperInvariant(letter), CdTrack = track, duration = duration };
+        new(title ?? L.T("cd.track", track)) { CdLetter = char.ToUpperInvariant(letter), CdTrack = track, duration = duration };
 
     public static PlaylistItem FromAudio(AudioRef audio) => audio.IsCd
         ? ForCd(audio.Drive!.Letter, audio.Track!.Number,
             MusicTags.FromCdText(audio.Drive, audio.Track)?.DisplayTitle ?? audio.Title, audio.Track.Duration)
         : ForFile(audio.FilePath!);
+
+    /// <summary>Il file ha cambiato nome o cartella. Il titolo cambia solo se era il nome del file.</summary>
+    public void MoveTo(string newPath)
+    {
+        if (Title == Path.GetFileNameWithoutExtension(FilePath))
+            Title = Path.GetFileNameWithoutExtension(newPath);
+        FilePath = newPath;
+    }
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? property = null)
     {

@@ -1,4 +1,5 @@
 using System.IO;
+using CdWave.Core.Localization;
 using CdWave.Player.Shell;
 
 namespace CdWave.Player;
@@ -9,7 +10,7 @@ namespace CdWave.Player;
 /// </summary>
 public static class AudioFormatLabel
 {
-    public const string Cd = "CD audio · 16 bit";
+    public static string Cd => L.T("cd.audio") + " · 16 bit";
 
     /// <summary>Legge le proprietà del file: può accedere al disco, chiamarla in background.</summary>
     public static string ForFile(string path)

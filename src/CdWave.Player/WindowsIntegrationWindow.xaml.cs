@@ -1,4 +1,5 @@
 ﻿using System.Windows;
+using CdWave.Core.Localization;
 using CdWave.Player.Shell;
 
 namespace CdWave.Player;
@@ -14,10 +15,10 @@ public partial class WindowsIntegrationWindow : Window
     private void UpdateStatus()
     {
         bool registered = ShellIntegration.IsRegistered;
-        StatusText.Text = registered ? "✔ Registrato per questo utente" : "Non registrato";
+        StatusText.Text = registered ? "✔ " + L.T("windows.registered") : L.T("windows.notRegistered");
         PathText.Text = ShellIntegration.ExecutablePath;
         WarningText.Visibility = ShellIntegration.IsRunningFromBuildFolder ? Visibility.Visible : Visibility.Collapsed;
-        RegisterButton.Content = registered ? "Registra di nuovo" : "Registra AAP";
+        RegisterButton.Content = registered ? L.T("windows.registerAgain") : L.T("windows.register");
         UnregisterButton.IsEnabled = registered;
     }
 

@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using CdWave.Core.Cd;
+using CdWave.Core.Localization;
 using CdWave.Player.Browser;
 using CdWave.Player.Shell;
 using Microsoft.Win32;
@@ -39,10 +40,15 @@ public partial class PlaylistView : UserControl
     /// <summary>"Rippa CD" premuto: chi lo gestisce sceglie l'unità.</summary>
     public event Action? RipRequested;
 
+    /// <summary>"Converti", con i brani da spuntare: quelli selezionati se sono più d'uno, altrimenti tutti.</summary>
+    public event Action<IReadOnlyList<PlaylistItem>>? ConvertRequested;
+
     public ObservableCollection<PlaylistItem> Items { get; } = new();
 
     /// <summary>Lettori CD condivisi (va impostato prima dell'uso).</summary>
     public CdLibrary Cds { get; set; } = null!;
+
+    public FolderChanges? Changes { get; set; }
 
     public RepeatMode Repeat
     {
@@ -75,6 +81,8 @@ public partial class PlaylistView : UserControl
         if (Items.Count == 0)
             return null;
         int index = from is null ? (direction > 0 ? -1 : Items.Count) : Items.IndexOf(from);
+        if (from is not null && index < 0)
+            index = direction > 0 ? Math.Max(-1, from.Number - 2) : from.Number - 1; // tolto dalla coda: si prosegue da dov'era
         int next = index + direction;
         if (next >= 0 && next < Items.Count)
             return Items[next];
@@ -82,6 +90,16 @@ public partial class PlaylistView : UserControl
     }
 
     public PlaylistItem? Find(string key) => Items.FirstOrDefault(i => i.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>File e cartelle a cui è stato cambiato nome o posto: la coda li segue.</summary>
+    public void MovePaths(string oldPath, string newPath)
+    {
+        foreach (var item in Items)
+        {
+            if (item.FilePath is { } path && PathChange.Apply(path, oldPath, newPath) is { } moved)
+                item.MoveTo(moved);
+        }
+    }
 
     /// <summary>Aggiunge brani (in fondo o alla posizione indicata) e ne legge titoli e durate in background.</summary>
     public List<PlaylistItem> Add(IEnumerable<AudioRef> audio, int? at = null)
@@ -101,14 +119,30 @@ public partial class PlaylistView : UserControl
         UpdateStatus();
     }
 
-    /// <summary>File e cartelle (anche dalle sottocartelle) in ordine naturale.</summary>
+    /// <summary>File, cartelle (anche dalle sottocartelle, in ordine naturale) e i brani di altre playlist.</summary>
     public async Task AddPathsAsync(IEnumerable<string> paths, int? at = null)
     {
         var list = paths.ToList();
-        var files = await Task.Run(() => list.SelectMany(p =>
-            Directory.Exists(p) ? FolderNode.AudioFilesIn(p, recursive: true)
-            : AudioFiles.IsSupported(p) && File.Exists(p) ? [p] : Enumerable.Empty<string>()).ToList());
-        Add(files.Select(AudioRef.FromFile), at);
+        var items = await Task.Run(() => list.SelectMany(ItemsIn).ToList());
+        Insert(items, at);
+    }
+
+    private static IEnumerable<PlaylistItem> ItemsIn(string path)
+    {
+        if (Directory.Exists(path))
+            return FolderNode.AudioFilesIn(path, recursive: true).Select(f => PlaylistItem.ForFile(f));
+        if (!File.Exists(path))
+            return [];
+        if (!M3u.IsPlaylist(path))
+            return AudioFiles.IsSupported(path) ? [PlaylistItem.ForFile(path)] : [];
+        try
+        {
+            return M3u.Load(path);
+        }
+        catch (Exception)
+        {
+            return []; // playlist illeggibile
+        }
     }
 
     /// <summary>Le tracce audio del CD nell'unità indicata (o nella prima unità CD).</summary>
@@ -134,17 +168,16 @@ public partial class PlaylistView : UserControl
             return;
         }
 
-        StatusText.Text = "Nessun CD audio nel lettore.";
+        StatusText.Text = L.T("cd.none");
     }
 
     public void SaveTo(string path) => M3u.Save(path, Items);
 
-    public void LoadFrom(string path, bool replace)
+    /// <summary>Mette questi brani al posto di quelli che ci sono.</summary>
+    public void Replace(IReadOnlyList<PlaylistItem> items)
     {
-        var loaded = M3u.Load(path);
-        if (replace)
-            Items.Clear();
-        Insert(loaded);
+        Items.Clear();
+        Insert(items);
     }
 
     // ================================================================ comandi
@@ -154,7 +187,7 @@ public partial class PlaylistView : UserControl
     {
         if (Items.Count == 0)
         {
-            StatusText.Text = "La playlist è vuota: aggiungi brani con i pulsanti a destra o trascinandoli qui.";
+            StatusText.Text = L.T("playlist.emptyHint");
             return;
         }
 
@@ -170,7 +203,7 @@ public partial class PlaylistView : UserControl
 
     public void AddFilesDialog()
     {
-        var dialog = new OpenFileDialog { Title = "Aggiungi alla playlist", Filter = AudioFiles.DialogFilter, Multiselect = true };
+        var dialog = new OpenFileDialog { Title = L.T("menu.addToPlaylist"), Filter = AudioFiles.DialogFilter, Multiselect = true };
         if (dialog.ShowDialog(Window.GetWindow(this)) == true)
             _ = AddPathsAsync(dialog.FileNames);
     }
@@ -178,7 +211,7 @@ public partial class PlaylistView : UserControl
     /// <summary>Finestra con l'albero delle cartelle e l'anteprima dei file audio che verranno aggiunti.</summary>
     public void AddFolderDialog()
     {
-        var picker = new FolderPickerWindow(Cds) { Owner = Window.GetWindow(this) };
+        var picker = new FolderPickerWindow(Cds, Changes) { Owner = Window.GetWindow(this) };
         if (picker.ShowDialog() == true && picker.SelectedFiles.Count > 0)
             Add(picker.SelectedFiles.Select(AudioRef.FromFile));
     }
@@ -186,6 +219,17 @@ public partial class PlaylistView : UserControl
     private void AddCd_Click(object sender, RoutedEventArgs e) => _ = AddCdAsync();
 
     private void Rip_Click(object sender, RoutedEventArgs e) => RipRequested?.Invoke();
+
+    private void Convert_Click(object sender, RoutedEventArgs e) => RequestConversion();
+
+    /// <summary>Converte i brani della coda in un altro formato: la finestra li mostra tutti, da scegliere con le spunte.</summary>
+    public void RequestConversion()
+    {
+        if (Items.Count == 0)
+            StatusText.Text = L.T("playlist.emptyHint");
+        else
+            ConvertRequested?.Invoke(List.SelectedItems.Count > 1 ? Items.Where(List.SelectedItems.Contains).ToList() : Items.ToList());
+    }
 
     private void Remove_Click(object sender, RoutedEventArgs e) => RemoveSelected();
 
@@ -204,7 +248,7 @@ public partial class PlaylistView : UserControl
 
     public void ClearAll()
     {
-        if (Items.Count > 0 && MessageBox.Show(Window.GetWindow(this)!, "Svuotare la playlist?", AppInfo.Name,
+        if (Items.Count > 0 && MessageBox.Show(Window.GetWindow(this)!, L.T("playlist.clearQuestion"), AppInfo.Name,
                 MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
         {
             Items.Clear();
@@ -212,18 +256,18 @@ public partial class PlaylistView : UserControl
         }
     }
 
-    public void LoadDialog()
+    public async void LoadDialog()
     {
-        var dialog = new OpenFileDialog { Title = "Carica playlist", Filter = "Playlist|*.m3u8;*.m3u|Tutti i file|*.*" };
+        var dialog = new OpenFileDialog { Title = L.T("playlist.loadTitle"), Filter = $"Playlist|*.m3u8;*.m3u|{L.T("filter.all")}|*.*" };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true)
             return;
         try
         {
-            LoadFrom(dialog.FileName, replace: true);
+            Replace(await Task.Run(() => M3u.Load(dialog.FileName)));
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Playlist non leggibile: {ex.Message}";
+            StatusText.Text = L.T("playlist.unreadable", ex.Message);
         }
     }
 
@@ -231,7 +275,7 @@ public partial class PlaylistView : UserControl
     {
         var dialog = new SaveFileDialog
         {
-            Title = "Salva playlist",
+            Title = L.T("playlist.saveTitle"),
             Filter = "Playlist M3U8|*.m3u8",
             FileName = "Playlist.m3u8",
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
@@ -241,11 +285,11 @@ public partial class PlaylistView : UserControl
         try
         {
             SaveTo(dialog.FileName);
-            StatusText.Text = $"Playlist salvata: {dialog.FileName}";
+            StatusText.Text = L.T("playlist.saved", dialog.FileName);
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Salvataggio non riuscito: {ex.Message}";
+            StatusText.Text = L.T("status.saveFailed", ex.Message);
         }
     }
 
@@ -254,6 +298,28 @@ public partial class PlaylistView : UserControl
         foreach (var item in List.SelectedItems.Cast<PlaylistItem>().ToList())
             Items.Remove(item);
         UpdateStatus();
+    }
+
+    /// <summary>Menu del tasto destro sui brani della coda.</summary>
+    private void List_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        bool any = List.SelectedItems.Count > 0;
+        MenuPlay.IsEnabled = List.SelectedItems.Count == 1;
+        MenuRemove.IsEnabled = any;
+        MenuShow.IsEnabled = List.SelectedItem is PlaylistItem { IsCd: false };
+        MenuConvert.IsEnabled = Items.Count > 0;
+    }
+
+    private void MenuPlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (List.SelectedItem is PlaylistItem item)
+            PlayRequested?.Invoke(item);
+    }
+
+    private void MenuShow_Click(object sender, RoutedEventArgs e)
+    {
+        if (List.SelectedItem is PlaylistItem { FilePath: { } path })
+            ShellActions.ShowInExplorer(path);
     }
 
     private void MoveSelected(int direction)
@@ -444,13 +510,7 @@ public partial class PlaylistView : UserControl
     {
         if (e.OriginalSource is not GridViewColumnHeader { Column: { } column })
             return;
-        SortKey? key = ColumnName(column) switch
-        {
-            "Titolo" => SortKey.Title,
-            "Durata" => SortKey.Duration,
-            "Ultima modifica" => SortKey.Modified,
-            _ => null,
-        };
+        SortKey? key = KeyOf(column);
         if (key is { } k)
             SortBy(k, sortKey == k ? !sortDescending : k == SortKey.Modified);
     }
@@ -514,25 +574,15 @@ public partial class PlaylistView : UserControl
         _ => true,
     };
 
-    private static string ColumnName(GridViewColumn column) =>
-        (column.Header as string ?? "").TrimEnd(' ', '▲', '▼');
+    private SortKey? KeyOf(GridViewColumn column) =>
+        column == TitleColumn ? SortKey.Title : column == DurationColumn ? SortKey.Duration : column == ModifiedColumn ? SortKey.Modified : null;
 
     private void UpdateSortArrows()
     {
-        if (List.View is not GridView grid)
-            return;
-        foreach (var column in grid.Columns)
+        foreach (var column in new[] { TitleColumn, DurationColumn, ModifiedColumn })
         {
-            string name = ColumnName(column);
-            bool active = sortKey switch
-            {
-                SortKey.Title => name == "Titolo",
-                SortKey.Duration => name == "Durata",
-                SortKey.Modified => name == "Ultima modifica",
-                _ => false,
-            };
-            if (column.Header is string)
-                column.Header = active ? $"{name} {(sortDescending ? "▼" : "▲")}" : name;
+            string name = ((string)column.Header).TrimEnd(' ', '▲', '▼');
+            column.Header = sortKey is { } key && KeyOf(column) == key ? $"{name} {(sortDescending ? "▼" : "▲")}" : name;
         }
     }
 
@@ -555,21 +605,21 @@ public partial class PlaylistView : UserControl
     {
         if (Items.Count == 0)
         {
-            StatusText.Text = "Trascina qui file, cartelle o tracce dall'albero o da Esplora risorse";
+            StatusText.Text = L.T("playlist.dropHint");
             return;
         }
 
         var total = TimeSpan.FromSeconds(Items.Sum(i => i.Duration?.TotalSeconds ?? 0));
-        StatusText.Text = $"{Items.Count} brani · {(total.TotalHours >= 1 ? total.ToString(@"h\:mm\:ss") : total.ToString(@"m\:ss"))}";
+        StatusText.Text = L.N("count.songs", Items.Count) + $" · {(total.TotalHours >= 1 ? total.ToString(@"h\:mm\:ss") : total.ToString(@"m\:ss"))}";
     }
 
     private void UpdateRepeatButton()
     {
         (string glyph, string tip, bool on) = repeat switch
         {
-            RepeatMode.One => ("", "Ripeti: questo brano (click: tutta la playlist)", true),
-            RepeatMode.All => ("", "Ripeti: tutta la playlist (click: nessuna ripetizione)", true),
-            _ => ("", "Ripeti: no, alla fine della playlist si ferma (click: ripeti il brano)", false),
+            RepeatMode.One => ("", L.T("repeat.oneTip"), true),
+            RepeatMode.All => ("", L.T("repeat.allTip"), true),
+            _ => ("", L.T("repeat.offTip"), false),
         };
         RepeatButton.Content = glyph;
         RepeatButton.ToolTip = tip;

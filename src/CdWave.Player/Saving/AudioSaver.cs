@@ -1,5 +1,6 @@
 using System.IO;
 using CdWave.Core.Editing;
+using CdWave.Core.Localization;
 using NAudio.MediaFoundation;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
@@ -19,10 +20,17 @@ public sealed record SaveFormat(string Label, string Extension, SaveKind Kind, i
     public string Filter => $"{Label}|*{Extension}";
 
     public bool IsLossy => Kind == SaveKind.MediaFoundation && Subtype != AudioSaver.FlacSubtype;
+
+    /// <summary>Quanto spazio occuperà, all'incirca (per i FLAC dipende dalla musica: in media il 60%).</summary>
+    public double EstimateBytes(TimeSpan duration, int sampleRate = 44100, int channels = 2) =>
+        duration.TotalSeconds * (IsLossy ? BitRate / 8.0
+            : sampleRate * (double)channels * BitsPerSample / 8 * (Subtype == AudioSaver.FlacSubtype ? 0.6 : 1));
+
+    public override string ToString() => Label;
 }
 
 /// <summary>
-/// Salva il brano montato. WAV e AIFF li scrive NAudio; FLAC, MP3, M4A (AAC) e WMA passano dai
+/// Salva un brano. WAV e AIFF li scrive NAudio; FLAC, MP3, M4A (AAC) e WMA passano dai
 /// codificatori di Windows (Media Foundation): vengono proposti solo quelli presenti su questo PC.
 /// Scrive prima in un file temporaneo nella stessa cartella e poi lo rinomina, così si può
 /// sovrascrivere anche il file di partenza.
@@ -32,9 +40,15 @@ public static class AudioSaver
     /// <summary>MFAudioFormat_FLAC (non presente tra le costanti di NAudio).</summary>
     public static readonly Guid FlacSubtype = new("0000F1AC-0000-0010-8000-00AA00389B71");
 
+    /// <summary>Nel nome del file che si sta ancora scrivendo.</summary>
+    public const string TempMark = ".aap-tmp";
+
     private static readonly Lazy<IReadOnlyList<SaveFormat>> Formats = new(BuildFormats);
 
     public static IReadOnlyList<SaveFormat> AvailableFormats => Formats.Value;
+
+    /// <summary>I formati per un CD, che è a 16 bit: quelli a 24 e 32 occuperebbero di più senza aggiungere niente.</summary>
+    public static IReadOnlyList<SaveFormat> CdFormats { get; } = AvailableFormats.Where(f => f.BitsPerSample == 16).ToList();
 
     /// <summary>Formato proposto: quello del file di partenza se lo sappiamo scrivere, altrimenti WAV.</summary>
     public static SaveFormat DefaultFor(string? sourceExtension, bool fromCd)
@@ -62,34 +76,36 @@ public static class AudioSaver
         return sameType.FirstOrDefault(f => f.BitsPerSample == preferred.BitsPerSample) ?? sameType.FirstOrDefault();
     }
 
-    public static void Save(TimelineLayout layout, int sampleRate, int channels, string path, SaveFormat format, CancellationToken token)
-    {
-        if (format.Kind == SaveKind.Wav)
-        {
-            WavExporter.Export(layout, sampleRate, channels, path, format.BitsPerSample, token); // ha già il suo file temporaneo
-            return;
-        }
+    /// <summary>Salva la versione montata di un brano.</summary>
+    public static void Save(TimelineLayout layout, int sampleRate, int channels, string path, SaveFormat format, Action<string>? writeTags, CancellationToken token) =>
+        Save(new LayoutSampleProvider(layout, sampleRate, channels), path, format, writeTags, token);
 
+    /// <param name="writeTags">Chiamata con il file appena scritto: ci mette titolo, artista, album…</param>
+    /// <param name="beforeReplace">Chiamata a file scritto, prima di metterlo al suo posto: chiude la sorgente, se è il file che si sta sovrascrivendo.</param>
+    public static void Save(ISampleProvider source, string path, SaveFormat format, Action<string>? writeTags, CancellationToken token, Action? beforeReplace = null)
+    {
         string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
         // L'estensione finale serve a Media Foundation per scegliere il contenitore.
-        string temp = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(path)}.aap-tmp{format.Extension}");
+        string temp = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(path)}{TempMark}{format.Extension}");
         try
         {
-            ISampleProvider source = new LayoutSampleProvider(layout, sampleRate, channels, token);
-            if (format.Kind == SaveKind.Aiff)
+            source = new CancellableProvider(source, token);
+            switch (format.Kind)
             {
-                var pcm = ToPcm(source, format.BitsPerSample);
-                using var writer = new AiffFileWriter(temp, pcm.WaveFormat); // converte lui in big-endian
-                var block = new byte[pcm.WaveFormat.AverageBytesPerSecond / 4 / pcm.WaveFormat.BlockAlign * pcm.WaveFormat.BlockAlign];
-                int read;
-                while ((read = pcm.Read(block, 0, block.Length)) > 0)
-                    writer.Write(block, 0, read);
-            }
-            else
-            {
-                EncodeWithMediaFoundation(source, temp, format);
+                case SaveKind.Wav:
+                    WriteWav(source, temp, format.BitsPerSample);
+                    break;
+                case SaveKind.Aiff:
+                    WriteAiff(source, temp, format.BitsPerSample);
+                    break;
+                default:
+                    EncodeWithMediaFoundation(source, temp, format);
+                    break;
             }
 
+            token.ThrowIfCancellationRequested();
+            writeTags?.Invoke(temp);
+            beforeReplace?.Invoke();
             File.Move(temp, path, overwrite: true);
         }
         catch
@@ -97,6 +113,28 @@ public static class AudioSaver
             TryDelete(temp);
             throw;
         }
+    }
+
+    private static void WriteWav(ISampleProvider source, string temp, int bits)
+    {
+        IWaveProvider data = bits == 32 ? new SampleToWaveProvider(source) : new PcmProvider(source, bits);
+        using var writer = new WaveFileWriter(temp, data.WaveFormat);
+        Copy(data, writer);
+    }
+
+    private static void WriteAiff(ISampleProvider source, string temp, int bits)
+    {
+        var data = new PcmProvider(source, bits);
+        using var writer = new AiffFileWriter(temp, data.WaveFormat); // converte lui in big-endian
+        Copy(data, writer);
+    }
+
+    private static void Copy(IWaveProvider data, Stream writer)
+    {
+        var block = new byte[data.WaveFormat.SampleRate / 4 * data.WaveFormat.BlockAlign];
+        int read;
+        while ((read = data.Read(block, 0, block.Length)) > 0)
+            writer.Write(block, 0, read);
     }
 
     private static void EncodeWithMediaFoundation(ISampleProvider source, string temp, SaveFormat format)
@@ -107,7 +145,7 @@ public static class AudioSaver
         if (format.IsLossy && source.WaveFormat.SampleRate is not (44100 or 48000))
             source = new WdlResamplingSampleProvider(source, 48000);
 
-        var input = ToPcm(source, format.BitsPerSample);
+        var input = new PcmProvider(source, format.BitsPerSample);
         if (format.Subtype == AudioSubtypes.MFAudioFormat_MP3)
         {
             MediaFoundationEncoder.EncodeToMp3(input, temp, format.BitRate);
@@ -126,15 +164,11 @@ public static class AudioSaver
             var wave = input.WaveFormat;
             var mediaType = MediaFoundationEncoder.GetOutputMediaTypes(format.Subtype)
                 .FirstOrDefault(m => m.SampleRate == wave.SampleRate && m.ChannelCount == wave.Channels && m.BitsPerSample == wave.BitsPerSample)
-                ?? throw new NotSupportedException(
-                    $"Il codificatore {format.Label} di Windows non accetta {wave.SampleRate} Hz / {wave.Channels} canali / {wave.BitsPerSample} bit.");
+                ?? throw new NotSupportedException(L.T("save.encoderRejects", format.Label, wave.SampleRate, wave.Channels, wave.BitsPerSample));
             using var encoder = new MediaFoundationEncoder(mediaType);
             encoder.Encode(temp, input);
         }
     }
-
-    private static IWaveProvider ToPcm(ISampleProvider source, int bits) =>
-        bits == 24 ? new SampleToWaveProvider24(source) : new SampleToWaveProvider16(source);
 
     private static IReadOnlyList<SaveFormat> BuildFormats()
     {
@@ -156,12 +190,9 @@ public static class AudioSaver
                 formats.Add(new SaveFormat("FLAC 24 bit", ".flac", SaveKind.MediaFoundation, 24, FlacSubtype));
             }
 
-            if (HasEncoder(AudioSubtypes.MFAudioFormat_MP3))
-                formats.Add(new SaveFormat("MP3 320 kbps", ".mp3", SaveKind.MediaFoundation, 16, AudioSubtypes.MFAudioFormat_MP3, 320000));
-            if (HasEncoder(AudioSubtypes.MFAudioFormat_AAC))
-                formats.Add(new SaveFormat("M4A (AAC) 192 kbps", ".m4a", SaveKind.MediaFoundation, 16, AudioSubtypes.MFAudioFormat_AAC, 192000));
-            if (HasEncoder(AudioSubtypes.MFAudioFormat_WMAudioV8))
-                formats.Add(new SaveFormat("WMA 192 kbps", ".wma", SaveKind.MediaFoundation, 16, AudioSubtypes.MFAudioFormat_WMAudioV8, 192000));
+            AddLossy(formats, "MP3", ".mp3", AudioSubtypes.MFAudioFormat_MP3, 320, 192, 128, 64);
+            AddLossy(formats, "M4A (AAC)", ".m4a", AudioSubtypes.MFAudioFormat_AAC, 192, 128, 96);
+            AddLossy(formats, "WMA", ".wma", AudioSubtypes.MFAudioFormat_WMAudioV8, 192, 128, 64);
         }
         catch (Exception)
         {
@@ -169,6 +200,12 @@ public static class AudioSaver
         }
 
         return formats;
+    }
+
+    private static void AddLossy(List<SaveFormat> formats, string name, string extension, Guid subtype, params int[] kilobits)
+    {
+        if (HasEncoder(subtype))
+            formats.AddRange(kilobits.Select(k => new SaveFormat($"{name} {k} kbps", extension, SaveKind.MediaFoundation, 16, subtype, k * 1000)));
     }
 
     private static bool HasEncoder(Guid subtype)
@@ -194,8 +231,19 @@ public static class AudioSaver
         }
     }
 
-    /// <summary>Legge la versione montata dall'inizio alla fine, limitando i valori a ±1.</summary>
-    private sealed class LayoutSampleProvider(TimelineLayout layout, int sampleRate, int channels, CancellationToken token) : ISampleProvider
+    private sealed class CancellableProvider(ISampleProvider source, CancellationToken token) : ISampleProvider
+    {
+        public WaveFormat WaveFormat => source.WaveFormat;
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            token.ThrowIfCancellationRequested();
+            return source.Read(buffer, offset, count);
+        }
+    }
+
+    /// <summary>Legge la versione montata dall'inizio alla fine.</summary>
+    private sealed class LayoutSampleProvider(TimelineLayout layout, int sampleRate, int channels) : ISampleProvider
     {
         private long position;
 
@@ -203,18 +251,13 @@ public static class AudioSaver
 
         public int Read(float[] buffer, int offset, int count)
         {
-            token.ThrowIfCancellationRequested();
             int frames = (int)Math.Min(count / channels, layout.Length - position);
             if (frames <= 0)
                 return 0;
 
-            var span = buffer.AsSpan(offset, frames * channels);
-            int got = layout.Read(position, span, channels);
+            int got = layout.Read(position, buffer.AsSpan(offset, frames * channels), channels);
             if (got == 0)
-                throw new InvalidOperationException("Dati audio non ancora disponibili.");
-
-            for (int i = 0; i < got * channels; i++)
-                span[i] = Math.Clamp(span[i], -1f, 1f);
+                throw new InvalidOperationException(L.T("save.notLoaded"));
             position += got;
             return got * channels;
         }

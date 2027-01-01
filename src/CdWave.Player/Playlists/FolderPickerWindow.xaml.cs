@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using CdWave.Core.Localization;
 using CdWave.Player.Browser;
 using CdWave.Player.Shell;
 
@@ -28,10 +29,11 @@ public partial class FolderPickerWindow : Window
     private string? folder;
     private string? fileToReveal;
 
-    public FolderPickerWindow(CdLibrary cds)
+    public FolderPickerWindow(CdLibrary cds, FolderChanges? changes)
     {
         InitializeComponent();
         Browser.Cds = cds;
+        Browser.Changes = changes;
         FileList.ItemsSource = files;
         Browser.NodeSelected += OnNodeSelected;
         Loaded += async (_, _) =>
@@ -66,10 +68,10 @@ public partial class FolderPickerWindow : Window
                 ShowFolder(Path.GetDirectoryName(node.Path!)!, node.Path);
                 break;
             case NodeKind.CdDrive or NodeKind.CdTrack:
-                ShowMessage(node.Name, "Per le tracce di un CD audio usa il pulsante \"Aggiungi le tracce del CD\" della playlist.");
+                ShowMessage(node.Name, L.T("picker.cdHint"));
                 break;
             default:
-                ShowMessage(node.Name, "Scegli una cartella nell'albero: a destra compariranno i file audio che contiene.");
+                ShowMessage(node.Name, L.T("picker.chooseHint"));
                 break;
         }
     }
@@ -117,7 +119,7 @@ public partial class FolderPickerWindow : Window
         bool recursive = RecursiveBox.IsChecked == true;
 
         files.Clear();
-        EmptyText.Text = "Ricerca dei file audio…";
+        EmptyText.Text = L.T("picker.searching");
         EmptyText.Visibility = Visibility.Visible;
         SummaryText.Text = "";
         AddButton.IsEnabled = false;
@@ -151,8 +153,8 @@ public partial class FolderPickerWindow : Window
 
         EmptyText.Visibility = files.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Text = recursive
-            ? "Nessun file audio in questa cartella né nelle sottocartelle."
-            : "Nessun file audio in questa cartella. Prova \"Includi le sottocartelle\".";
+            ? L.T("picker.noneRecursive")
+            : L.T("picker.none");
         UpdateSummary(truncated);
         RevealFile();
         _ = LoadDurationsAsync(files.ToList(), cts.Token);
@@ -170,7 +172,7 @@ public partial class FolderPickerWindow : Window
                 return;
             token.ThrowIfCancellationRequested();
             foreach (var f in dir.EnumerateFiles("*", options)
-                         .Where(f => ExplorerSettings.IsVisible(f) && AudioFiles.Extensions.Contains(f.Extension))
+                         .Where(f => FolderNode.IsShown(f))
                          .OrderBy(f => f.Name, LogicalComparer.Instance))
             {
                 if (result.Count >= MaxFiles)
@@ -233,9 +235,9 @@ public partial class FolderPickerWindow : Window
             : "";
         SummaryText.Text = files.Count == 0
             ? ""
-            : $"{chosen.Count} di {files.Count} file selezionati{length}" + (truncated ? $" (mostrati i primi {MaxFiles})" : "");
+            : L.N("picker.chosen", files.Count, chosen.Count) + length + (truncated ? " " + L.T("picker.truncated", MaxFiles) : "");
         AddButton.IsEnabled = chosen.Count > 0;
-        AddButton.Content = chosen.Count > 0 ? $"Aggiungi {chosen.Count} {(chosen.Count == 1 ? "brano" : "brani")}" : "Aggiungi alla playlist";
+        AddButton.Content = chosen.Count > 0 ? L.N("picker.add", chosen.Count) : L.T("menu.addToPlaylist");
     }
 
     // ================================================================ comandi

@@ -19,7 +19,7 @@ public sealed class CdText
 
     private readonly Dictionary<int, CdTextEntry> entries;
 
-    private CdText(Dictionary<int, CdTextEntry> entries) => this.entries = entries;
+    internal CdText(Dictionary<int, CdTextEntry> entries) => this.entries = entries;
 
     public string? AlbumTitle => Get(0)?.Title;
 

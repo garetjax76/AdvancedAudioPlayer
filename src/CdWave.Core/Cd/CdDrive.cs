@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using static CdWave.Core.Cd.NativeMethods;
+using CdWave.Core.Localization;
 
 namespace CdWave.Core.Cd;
 
@@ -23,6 +24,7 @@ public sealed unsafe class CdDrive : IDisposable
     private const int CdExtraSessionGap = 11400;
 
     private readonly SafeFileHandle handle;
+    private readonly SectorReader? simulated;
 
     private CdDrive(char letter, SafeFileHandle handle)
     {
@@ -31,6 +33,18 @@ public sealed unsafe class CdDrive : IDisposable
         Tracks = ReadToc();
         CdText = TryReadCdText();
     }
+
+    /// <summary>Un disco finto per le prove: i settori li dà <paramref name="read"/>.</summary>
+    internal CdDrive(char letter, IReadOnlyList<CdTrack> tracks, CdText? text, SectorReader read)
+    {
+        Letter = letter;
+        handle = new SafeFileHandle(IntPtr.Zero, ownsHandle: false);
+        Tracks = tracks;
+        CdText = text;
+        simulated = read;
+    }
+
+    internal delegate void SectorReader(int lba, int sectorCount, Span<byte> destination);
 
     public char Letter { get; }
 
@@ -80,7 +94,7 @@ public sealed unsafe class CdDrive : IDisposable
         var h = CreateFileW($@"\\.\{driveLetter}:", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
             IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
         if (h.IsInvalid)
-            throw new Win32Exception(Marshal.GetLastWin32Error(), $"Impossibile aprire l'unità {driveLetter}:");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), L.T("cd.cannotOpen", driveLetter));
 
         try
         {
@@ -103,7 +117,13 @@ public sealed unsafe class CdDrive : IDisposable
             throw new ArgumentOutOfRangeException(nameof(sectorCount));
         int bytes = sectorCount * CdTrack.BytesPerSector;
         if (destination.Length < bytes)
-            throw new ArgumentException("Buffer troppo piccolo.", nameof(destination));
+            throw new ArgumentException("Buffer", nameof(destination));
+
+        if (simulated is not null)
+        {
+            simulated(lba, sectorCount, destination[..bytes]);
+            return;
+        }
 
         var info = new RAW_READ_INFO
         {
@@ -118,11 +138,11 @@ public sealed unsafe class CdDrive : IDisposable
                     out int read, IntPtr.Zero))
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error(),
-                    $"Lettura fallita: settori {lba}..{lba + sectorCount - 1}");
+                    L.T("cd.readFailed", lba, lba + sectorCount - 1));
             }
 
             if (read != bytes)
-                throw new Win32Exception(30 /* ERROR_READ_FAULT */, $"Lettura incompleta: {read}/{bytes} byte");
+                throw new Win32Exception(30 /* ERROR_READ_FAULT */, L.T("cd.readPartial", read, bytes));
         }
     }
 
@@ -135,12 +155,12 @@ public sealed unsafe class CdDrive : IDisposable
         // Dopo l'ultima traccia c'è il lead-out (TrackNumber 0xAA), che dà la fine del disco.
         byte* toc = stackalloc byte[CDROM_TOC_SIZE];
         if (!DeviceIoControl(handle, IOCTL_CDROM_READ_TOC, null, 0, toc, CDROM_TOC_SIZE, out _, IntPtr.Zero))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), $"Impossibile leggere la TOC di {Letter}: (nessun disco?)");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), L.T("cd.noToc", Letter));
 
         int first = toc[2], last = toc[3];
         int count = last - first + 1;
         if (first < 1 || count < 1 || count > 99)
-            throw new InvalidDataException($"TOC non valida: tracce {first}..{last}");
+            throw new InvalidDataException(L.T("cd.badToc", first, last));
 
         var entries = new (int Number, int Lba, bool IsAudio)[count + 1]; // + lead-out
         for (int i = 0; i <= count; i++)

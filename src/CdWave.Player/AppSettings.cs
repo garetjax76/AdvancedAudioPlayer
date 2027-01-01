@@ -43,7 +43,18 @@ public sealed class AppSettings
     /// <summary>Ripetizione della playlist: Off, One, All.</summary>
     public string Repeat { get; set; } = "Off";
 
-    /// <summary>La playlist viene salvata qui alla chiusura e ricaricata all'avvio.</summary>
+    /// <summary>Lingua scelta (es. "it"); null = quella di Windows.</summary>
+    public string? Language { get; set; }
+
+    /// <summary>Ultimo formato scelto per rippare un CD e per convertire, es. "MP3 192 kbps".</summary>
+    public string? RipFormat { get; set; }
+
+    public string? ConvertFormat { get; set; }
+
+    /// <summary>
+    /// Qui la coda sta solo mentre AAP si riavvia per un aggiornamento: chiudendo il programma si svuota
+    /// (per tenerla si salva una playlist).
+    /// </summary>
     public static string PlaylistPath => Path.Combine(Folder, AppInfo.ShortName, "playlist.m3u8");
 
     public static AppSettings Load()

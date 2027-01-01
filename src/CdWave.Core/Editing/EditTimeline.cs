@@ -1,4 +1,5 @@
 using CdWave.Core.Audio;
+using CdWave.Core.Localization;
 
 namespace CdWave.Core.Editing;
 
@@ -151,7 +152,7 @@ public sealed class EditTimeline
         var data = new float[(end - start) * Channels];
         int got = l.Read(start, data, Channels);
         if (got < end - start)
-            throw new InvalidOperationException("La selezione non è ancora stata caricata del tutto.");
+            throw new InvalidOperationException(L.T("error.selectionNotLoaded"));
         return new MemoryAudioSource(data, SampleRate, Channels);
     }
 

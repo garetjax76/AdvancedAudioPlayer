@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:CdWave.Player.Browser"
+             xmlns:app="clr-namespace:CdWave.Player"
              Background="#252526" Foreground="#DDDDDD"
              PreviewKeyDown="UserControl_PreviewKeyDown">
     <UserControl.Resources>
@@ -36,12 +37,12 @@
         <DockPanel Margin="6,6,6,4">
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
                 <Button x:Name="UpButton" Style="{StaticResource NavButton}" Content="&#xE74A;"
-                        ToolTip="Cartella superiore (Alt+↑ o Backspace)" Click="UpButton_Click" />
+                        ToolTip="{app:T tree.up}" Click="UpButton_Click" />
                 <Button Style="{StaticResource NavButton}" Content="&#xE72C;"
-                        ToolTip="Aggiorna (F5)" Click="RefreshButton_Click" Margin="0,0,6,0" />
+                        ToolTip="{app:T tree.refresh}" Click="RefreshButton_Click" Margin="0,0,6,0" />
             </StackPanel>
             <TextBox x:Name="AddressBox" Style="{StaticResource DarkTextBox}"
-                     ToolTip="Percorso di una cartella o di un file: scrivi o incolla e premi Invio (Ctrl+L)"
+                     ToolTip="{app:T tree.address}"
                      KeyDown="AddressBox_KeyDown" GotKeyboardFocus="AddressBox_GotKeyboardFocus" />
         </DockPanel>
 

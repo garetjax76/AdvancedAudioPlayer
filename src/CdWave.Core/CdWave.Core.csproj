@@ -8,6 +8,17 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Testi del programma, un file per lingua: aggiungerne uno basta a far comparire la lingua nel menu -->
+    <EmbeddedResource Include="..\..\languages\*.json" LogicalName="languages/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Le prove simulano un CD -->
+    <InternalsVisibleTo Include="CdWave.Tests" />
+    <InternalsVisibleTo Include="ScreenCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="NAudio.Core" Version="2.2.1" />
   </ItemGroup>
 

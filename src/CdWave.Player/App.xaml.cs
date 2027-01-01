@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using CdWave.Core.Localization;
+using CdWave.Player.Shell;
 
 namespace CdWave.Player;
 
@@ -10,6 +12,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
         string? argument = e.Args.FirstOrDefault();
+        L.Use(AppSettings.Load().Language); // prima di qualsiasi finestra
 
         // Per sviluppo/prove: AAP_MULTI_INSTANCE=1 apre una copia indipendente, senza disturbare quella già aperta.
         bool multiInstance = Environment.GetEnvironmentVariable("AAP_MULTI_INSTANCE") == "1";
@@ -32,13 +35,28 @@ public partial class App : Application
         var window = new MainWindow(argument);
         MainWindow = window;
         window.Show();
-        SingleInstance.Listen(path => Dispatcher.InvokeAsync(() => window.OpenFromShell(path)));
+        // La finestra può cambiare (cambio di lingua): si prende quella di adesso.
+        SingleInstance.Listen(path => Dispatcher.InvokeAsync(() => (MainWindow as MainWindow)?.OpenFromShell(path)));
+        _ = Task.Run(RefreshRegistration);
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
         SingleInstance.Stop();
         base.OnExit(e);
+    }
+
+    private static void RefreshRegistration()
+    {
+        try
+        {
+            if (!ShellIntegration.IsRunningFromBuildFolder)
+                ShellIntegration.RefreshRegistration();
+        }
+        catch (Exception)
+        {
+            // registro non scrivibile: restano le voci di prima
+        }
     }
 
     /// <summary>La prima istanza ha un'altra cartella di lavoro: i percorsi relativi vanno risolti qui.</summary>
@@ -56,7 +74,7 @@ public partial class App : Application
 
     private void App_DispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        MessageBox.Show(e.Exception.ToString(), "Errore", MessageBoxButton.OK, MessageBoxImage.Error);
+        MessageBox.Show(e.Exception.ToString(), L.T("error.title"), MessageBoxButton.OK, MessageBoxImage.Error);
         e.Handled = true;
     }
 }

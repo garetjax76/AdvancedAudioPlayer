@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="System.IO" />
     <Using Include="Xunit" />
     <ProjectReference Include="..\..\src\CdWave.Player\CdWave.Player.csproj" />
   </ItemGroup>

@@ -1,6 +1,7 @@
 ﻿<UserControl x:Class="CdWave.Player.Playlists.PlaylistView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="clr-namespace:CdWave.Player"
              Background="#252526" Foreground="#DDDDDD"
              PreviewKeyDown="UserControl_PreviewKeyDown">
     <UserControl.Resources>
@@ -73,30 +74,31 @@
             <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
-        <TextBlock Text="Playlist" FontWeight="SemiBold" FontSize="13" Margin="8,8,8,6" />
+        <TextBlock Text="{app:T playlist.title}" FontWeight="SemiBold" FontSize="13" Margin="8,8,8,6" />
 
         <!-- Comandi in colonna, a destra dell'elenco, divisi in gruppi -->
         <ScrollViewer Grid.Column="1" Grid.RowSpan="3" Margin="0,6,6,6"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
             <StackPanel>
                 <Button x:Name="PlayAllButton" Style="{StaticResource ListButton}" Content="&#xE768;" Foreground="#7DEBA8"
-                        ToolTip="Riproduci tutta la playlist dall'inizio" Click="PlayAll_Click" />
+                        ToolTip="{app:T playlist.playAllTip}" Click="PlayAll_Click" />
                 <Border Style="{StaticResource GroupGap}" />
-                <Button Style="{StaticResource ListButton}" Content="&#xE710;" ToolTip="Aggiungi file…" Click="AddFiles_Click" />
-                <Button Style="{StaticResource ListButton}" Content="&#xED25;" ToolTip="Aggiungi cartella (con le sottocartelle)…" Click="AddFolder_Click" />
-                <Button Style="{StaticResource ListButton}" Content="&#xE958;" ToolTip="Aggiungi le tracce del CD" Click="AddCd_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE710;" ToolTip="{app:T playlist.addFilesTip}" Click="AddFiles_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xED25;" ToolTip="{app:T playlist.addFolderTip}" Click="AddFolder_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE958;" ToolTip="{app:T playlist.addCdTip}" Click="AddCd_Click" />
                 <Border Style="{StaticResource GroupGap}" />
-                <Button Style="{StaticResource ListButton}" Content="&#xE74A;" ToolTip="Sposta su (Alt+↑)" Click="MoveUp_Click" />
-                <Button Style="{StaticResource ListButton}" Content="&#xE74B;" ToolTip="Sposta giù (Alt+↓)" Click="MoveDown_Click" />
-                <Button Style="{StaticResource ListButton}" Content="&#xE738;" ToolTip="Rimuovi i brani selezionati (Canc)" Click="Remove_Click" />
-                <Button Style="{StaticResource ListButton}" Content="&#xE74D;" ToolTip="Svuota la playlist" Click="Clear_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE74A;" ToolTip="{app:T playlist.upTip}" Click="MoveUp_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE74B;" ToolTip="{app:T playlist.downTip}" Click="MoveDown_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE738;" ToolTip="{app:T playlist.removeTip}" Click="Remove_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE74D;" ToolTip="{app:T playlist.clearTip}" Click="Clear_Click" />
                 <Border Style="{StaticResource GroupGap}" />
                 <Button x:Name="RepeatButton" Style="{StaticResource ListButton}" Click="Repeat_Click" />
                 <Border Style="{StaticResource GroupGap}" />
-                <Button Style="{StaticResource ListButton}" Content="&#xE8E5;" ToolTip="Carica playlist (.m3u8, .m3u)…" Click="Load_Click" />
-                <Button Style="{StaticResource ListButton}" Content="&#xE74E;" ToolTip="Salva playlist (.m3u8)…" Click="Save_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE8E5;" ToolTip="{app:T playlist.loadTip}" Click="Load_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE74E;" ToolTip="{app:T playlist.saveTip}" Click="Save_Click" />
                 <Border Style="{StaticResource GroupGap}" />
-                <Button Style="{StaticResource ListButton}" Content="&#xE896;" ToolTip="Rippa CD: salva tutte le tracce come file WAV…" Click="Rip_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE8AB;" ToolTip="{app:T playlist.convertTip}" Click="Convert_Click" />
+                <Button Style="{StaticResource ListButton}" Content="&#xE896;" ToolTip="{app:T menu.rip}" Click="Rip_Click" />
             </StackPanel>
         </ScrollViewer>
 
@@ -104,8 +106,17 @@
                   SelectionMode="Extended" AllowDrop="True"
                   MouseDoubleClick="List_MouseDoubleClick"
                   PreviewMouseLeftButtonDown="List_PreviewMouseLeftButtonDown" PreviewMouseMove="List_PreviewMouseMove"
-                  DragOver="List_DragOver" Drop="List_Drop"
+                  DragOver="List_DragOver" Drop="List_Drop" ContextMenuOpening="List_ContextMenuOpening"
                   GridViewColumnHeader.Click="Header_Click">
+            <ListView.ContextMenu>
+                <ContextMenu>
+                    <MenuItem x:Name="MenuPlay" Header="{app:T menu.play}" FontWeight="SemiBold" Click="MenuPlay_Click" />
+                    <MenuItem x:Name="MenuConvert" Header="{app:T menu.convert}" Click="Convert_Click" />
+                    <MenuItem x:Name="MenuShow" Header="{app:T menu.showInExplorer}" Click="MenuShow_Click" />
+                    <Separator />
+                    <MenuItem x:Name="MenuRemove" Header="{app:T playlist.remove}" InputGestureText="{app:T key.delete}" Click="Remove_Click" />
+                </ContextMenu>
+            </ListView.ContextMenu>
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -153,21 +164,21 @@
                             </DataTemplate>
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
-                    <GridViewColumn Header="Titolo" Width="250">
+                    <GridViewColumn x:Name="TitleColumn" Header="{app:T column.title}" Width="250">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
                             </DataTemplate>
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
-                    <GridViewColumn Header="Durata" Width="64">
+                    <GridViewColumn x:Name="DurationColumn" Header="{app:T column.duration}" Width="64">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding DurationText}" TextAlignment="Right" />
                             </DataTemplate>
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
-                    <GridViewColumn Header="Ultima modifica" Width="124">
+                    <GridViewColumn x:Name="ModifiedColumn" Header="{app:T column.modified}" Width="124">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding ModifiedText}" Foreground="#999999" />
@@ -179,6 +190,6 @@
         </ListView>
 
         <TextBlock x:Name="StatusText" Grid.Row="2" Margin="8,4,8,6" Foreground="#888888" TextTrimming="CharacterEllipsis"
-                   Text="Trascina qui file, cartelle o tracce dall'albero o da Esplora risorse" />
+                   Text="{app:T playlist.dropHint}" />
     </Grid>
 </UserControl>

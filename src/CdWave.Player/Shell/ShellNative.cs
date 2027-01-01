@@ -19,6 +19,7 @@ internal static class ShellNative
     public const int SW_SHOW = 5;
 
     public const ushort VT_UI4 = 19;
+    public const ushort VT_LPWSTR = 31;
     public const ushort VT_UI8 = 21;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -123,6 +124,10 @@ internal static class ShellNative
 
     [DllImport("ole32.dll")]
     public static extern int PropVariantClear(ref PROPVARIANT value);
+
+    /// <summary>Porta un valore al tipo che la proprietà si aspetta (es. da testo a numero o a elenco di testi).</summary>
+    [DllImport("propsys.dll")]
+    public static extern int PSCoerceToCanonicalValue(ref PROPERTYKEY key, ref PROPVARIANT value);
 
     /// <summary>Converte qualsiasi PROPVARIANT (anche vettori di stringhe, uniti con "; ") in testo.</summary>
     [DllImport("propsys.dll", CharSet = CharSet.Unicode)]

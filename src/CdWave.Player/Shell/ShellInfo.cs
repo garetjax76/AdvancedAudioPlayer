@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
+using CdWave.Core.Localization;
 using static CdWave.Player.Shell.ShellNative;
 
 namespace CdWave.Player.Shell;
@@ -38,7 +39,7 @@ public static class ShellInfo
     public static string TypeName(string extension) =>
         TypeNames.GetOrAdd(extension, ext => QueryTypeName("file" + ext, FILE_ATTRIBUTE_NORMAL) ?? ext.TrimStart('.').ToUpperInvariant());
 
-    public static string FolderTypeName => TypeNames.GetOrAdd("<folder>", _ => QueryTypeName("folder", FILE_ATTRIBUTE_DIRECTORY) ?? "Cartella");
+    public static string FolderTypeName => TypeNames.GetOrAdd("<folder>", _ => QueryTypeName("folder", FILE_ATTRIBUTE_DIRECTORY) ?? L.T("type.folder"));
 
     /// <summary>Nome e icona di un oggetto virtuale della shell, es. <see cref="ThisPcId"/> ("Questo PC").</summary>
     public static (string? Name, ImageSource? Icon) ForParsingName(string parsingName) =>
@@ -186,6 +187,123 @@ public static class ShellInfo
         catch (Exception)
         {
             return null;
+        }
+        finally
+        {
+            if (store is not null)
+                Marshal.ReleaseComObject(store);
+        }
+    }
+
+    /// <summary>Le proprietà che si ritrovano nel file convertito: titolo, artista, album, anno, traccia, genere, compositore, disco, commento.</summary>
+    private static readonly (Guid Format, uint Id)[] CopiedTags =
+    [
+        (SummaryFormat, 2), (MusicFormat, 2), (MusicFormat, 4), (MusicFormat, 13), (MusicFormat, 5), (MusicFormat, 7), (MusicFormat, 11),
+        (new Guid("64440492-4C8B-11D1-8B70-080036B11A03"), 19), (MusicFormat, 37), (SummaryFormat, 6),
+    ];
+
+    /// <summary>PKEY_ThumbnailStream: la copertina.</summary>
+    private static readonly (Guid Format, uint Id) Cover = (SummaryFormat, 27);
+
+    /// <summary>
+    /// Copia i tag (e la copertina) da un file all'altro, anche di formato diverso, con i gestori di proprietà di Windows.
+    /// Quello che il formato di arrivo non prevede si salta.
+    /// </summary>
+    public static void CopyMusicTags(string source, string destination)
+    {
+        if (!TryCopy([.. CopiedTags, Cover]))
+            TryCopy(CopiedTags); // una copertina che il formato di arrivo non accetta farebbe perdere anche il resto
+
+        bool TryCopy((Guid Format, uint Id)[] keys)
+        {
+            IPropertyStore? from = null;
+            try
+            {
+                from = OpenStore(source, write: false);
+                return Write(destination, keys, (ref PROPERTYKEY key) =>
+                {
+                    from.GetValue(ref key, out var value);
+                    return value;
+                });
+            }
+            catch (Exception)
+            {
+                return true; // niente tag leggibili all'origine: niente da copiare
+            }
+            finally
+            {
+                if (from is not null)
+                    Marshal.ReleaseComObject(from);
+            }
+        }
+    }
+
+    /// <summary>Scrive i tag in un file (es. quelli del CD-Text). Se il formato non li prevede non succede niente.</summary>
+    public static void SetMusicTags(string path, MusicTags tags)
+    {
+        var values = new Dictionary<(Guid, uint), string?>
+        {
+            [(SummaryFormat, 2)] = tags.Title,
+            [(MusicFormat, 2)] = tags.Artist,
+            [(MusicFormat, 4)] = tags.Album,
+            [(MusicFormat, 13)] = tags.AlbumArtist,
+            [(MusicFormat, 5)] = tags.Year,
+            [(MusicFormat, 7)] = tags.TrackNumber,
+            [(MusicFormat, 11)] = tags.Genre,
+        };
+        Write(path, values.Keys, (ref PROPERTYKEY key) =>
+        {
+            var value = new PROPVARIANT();
+            if (values[(key.fmtid, key.pid)] is not { } text)
+                return value;
+            value.vt = VT_LPWSTR;
+            value.uhVal = (ulong)Marshal.StringToCoTaskMemUni(text);
+            PSCoerceToCanonicalValue(ref key, ref value);
+            return value;
+        });
+    }
+
+    private delegate PROPVARIANT ValueOf(ref PROPERTYKEY key);
+
+    private static IPropertyStore OpenStore(string path, bool write)
+    {
+        var iid = typeof(IPropertyStore).GUID;
+        SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, write ? 2 /* GPS_READWRITE */ : 0, ref iid, out var store);
+        return store;
+    }
+
+    /// <returns>True se i valori sono stati salvati nel file.</returns>
+    private static bool Write(string path, IEnumerable<(Guid Format, uint Id)> keys, ValueOf valueOf)
+    {
+        IPropertyStore? store = null;
+        try
+        {
+            store = OpenStore(path, write: true);
+            foreach (var (format, id) in keys)
+            {
+                var key = new PROPERTYKEY { fmtid = format, pid = id };
+                var value = valueOf(ref key);
+                try
+                {
+                    if (value.vt != 0)
+                        store.SetValue(ref key, ref value);
+                }
+                catch (Exception)
+                {
+                    // proprietà non prevista da questo formato
+                }
+                finally
+                {
+                    PropVariantClear(ref value);
+                }
+            }
+
+            store.Commit();
+            return true;
+        }
+        catch (Exception)
+        {
+            return false; // formato senza tag scrivibili (es. AIFF): il file audio resta valido
         }
         finally
         {

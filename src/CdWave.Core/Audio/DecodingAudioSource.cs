@@ -1,3 +1,4 @@
+using CdWave.Core.Localization;
 using CdWave.Core.Peaks;
 using NAudio.Wave;
 
@@ -44,7 +45,7 @@ public sealed class DecodingAudioSource : IAudioSource
             double minutes = FrameCount / (double)SampleRate / 60;
             double maxMinutes = MaxSamples / (double)Channels / SampleRate / 60;
             throw new NotSupportedException(
-                $"File troppo lungo per la memoria disponibile ({minutes:0} min; con questa RAM il massimo è circa {maxMinutes:0} min).");
+                L.T("error.fileTooLong", minutes, maxMinutes));
         }
 
         this.provider = provider;

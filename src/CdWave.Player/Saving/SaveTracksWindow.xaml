@@ -1,0 +1,120 @@
+<Window x:Class="CdWave.Player.SaveTracksWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:CdWave.Player"
+        Width="700" Height="640" MinWidth="520" MinHeight="440" Icon="../Assets/aap.ico"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#1E1E1E" Foreground="#DDDDDD" FontSize="13">
+    <Window.Resources>
+        <ResourceDictionary Source="Dialogs.xaml" />
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="HeaderText" Margin="16,12,16,8" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="16,0,16,6">
+            <Button Style="{StaticResource LinkButton}" Content="{local:T tracks.checkAll}" Click="CheckAll_Click" />
+            <Button Style="{StaticResource LinkButton}" Content="{local:T tracks.checkNone}" Click="CheckNone_Click" />
+        </StackPanel>
+
+        <ListView x:Name="TrackList" Grid.Row="2" Margin="16,0,16,10" Background="#252526" Foreground="#DDDDDD" BorderThickness="0"
+                  SelectionMode="Extended" ItemContainerStyle="{StaticResource ChoiceList}"
+                  KeyDown="TrackList_KeyDown" MouseDoubleClick="TrackList_MouseDoubleClick">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Width="34">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                          IsEnabled="{Binding IsAvailable}" Focusable="False" Margin="4,0,0,0" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn Header="#" Width="36">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Number}" Foreground="#888888" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn Header="{local:T column.title}" Width="290">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="DetailColumn" Width="200">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Detail}" Foreground="#AAAAAA" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn Header="{local:T column.duration}" Width="64">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding DurationText}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                </GridView>
+            </ListView.View>
+        </ListView>
+
+        <Grid Grid.Row="3" Margin="16,0,16,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Text="{local:T save.format}" VerticalAlignment="Center" Margin="0,0,14,0" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <ComboBox x:Name="FormatBox" Width="200" SelectionChanged="FormatBox_SelectionChanged" />
+                <TextBlock x:Name="SizeText" Foreground="#888888" VerticalAlignment="Center" Margin="12,0,0,0" />
+            </StackPanel>
+
+            <TextBlock Grid.Row="1" Grid.RowSpan="2" Text="{local:T save.folder}" VerticalAlignment="Top" Margin="0,15,14,0" />
+            <RadioButton x:Name="SameFolderButton" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,14,0,0"
+                         Content="{local:T save.sameFolder}" Checked="Destination_Changed" />
+            <RadioButton x:Name="OtherFolderButton" Grid.Row="2" Grid.Column="1" Margin="0,8,0,0" VerticalAlignment="Center" HorizontalContentAlignment="Stretch"
+                         Checked="Destination_Changed">
+                <TextBlock x:Name="ParentText" TextTrimming="CharacterEllipsis" />
+            </RadioButton>
+            <Button Grid.Row="2" Grid.Column="2" Style="{StaticResource DialogButton}" MinWidth="80" Height="26" Margin="8,8,0,0"
+                    Content="{local:T save.change}" Click="ChangeFolder_Click" />
+
+            <DockPanel x:Name="NewFolderPanel" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="20,8,0,0">
+                <CheckBox x:Name="NewFolderBox" Content="{local:T save.newFolder}" Foreground="#DDDDDD" VerticalAlignment="Center" Margin="0,0,10,0"
+                          Checked="Destination_Changed" Unchecked="Destination_Changed" />
+                <TextBox x:Name="NewFolderName" Height="26" TextChanged="NewFolderName_TextChanged" />
+            </DockPanel>
+            <TextBlock x:Name="FolderText" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Margin="20,8,0,0" Foreground="#888888"
+                       TextTrimming="CharacterEllipsis" FontFamily="Consolas" FontSize="12" />
+        </Grid>
+
+        <DockPanel Grid.Row="4" Background="#2D2D30">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,10">
+                <Button x:Name="SaveButton" Style="{StaticResource DialogButton}" Background="#1E6B45" IsDefault="True" Click="Save_Click" />
+                <Button Style="{StaticResource DialogButton}" Content="{local:T button.cancel}" IsCancel="True" />
+            </StackPanel>
+            <TextBlock x:Name="SummaryText" Margin="16,0" VerticalAlignment="Center" Foreground="#AAAAAA" />
+        </DockPanel>
+    </Grid>
+</Window>

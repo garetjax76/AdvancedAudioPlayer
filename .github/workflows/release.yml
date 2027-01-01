@@ -3,7 +3,7 @@
 # Compila, crea con Velopack l'installer (AdvancedAudioPlayer-win-Setup.exe), il pacchetto portable e i pacchetti
 # di aggiornamento (completo + delta rispetto alla versione precedente) e li pubblica come release di GitHub.
 # Le copie installate trovano l'aggiornamento da sole all'avvio.
-# Note di rilascio: se esiste release-notes/v1.2.3.md diventa il testo della release.
+# Note di rilascio: release-notes/v1.2.3.md, seguite da quelle in inglese (release-notes/en/v1.2.3.md) se ci sono.
 
 name: Release
 
@@ -35,7 +35,13 @@ jobs:
           $version = '${{ github.ref_name }}'.TrimStart('v')
           "version=$version" >> $env:GITHUB_OUTPUT
           $notes = "release-notes/${{ github.ref_name }}.md"
-          if (Test-Path $notes) { "notes=$notes" >> $env:GITHUB_OUTPUT }
+          $english = "release-notes/en/${{ github.ref_name }}.md"
+          if (Test-Path $notes) {
+            $text = Get-Content $notes -Raw -Encoding utf8
+            if (Test-Path $english) { $text += "`n---`n`n" + (Get-Content $english -Raw -Encoding utf8) }
+            Set-Content release-body.md $text -Encoding utf8
+            "notes=release-body.md" >> $env:GITHUB_OUTPUT
+          }
 
       # Se una prova fallisce non si pubblica niente. (Quelle dallo schermo vanno lanciate a mano prima del tag: vedi README.)
       - name: Prove della logica

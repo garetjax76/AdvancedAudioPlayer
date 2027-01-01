@@ -19,6 +19,10 @@ public sealed class CdLibrary : IDisposable
     private readonly Dictionary<string, Entry> caches = new();
     private readonly List<string> requested = new();          // richieste esplicite (ripping), in ordine
     private long clock;
+
+    /// <summary>Come si apre un lettore (nelle prove, un disco finto).</summary>
+    internal Func<char, CdDrive> Opener { get; set; } = CdDrive.Open;
+
     private CdTrackCache? active;
 
     public CdLibrary()
@@ -40,7 +44,7 @@ public sealed class CdLibrary : IDisposable
     /// <summary>Apre il lettore e rilegge la TOC (il disco può essere cambiato). Si può chiamare in background.</summary>
     public CdDrive OpenDrive(char letter)
     {
-        var drive = CdDrive.Open(letter);
+        var drive = Opener(letter);
         lock (sync)
         {
             if (drives.Remove(char.ToUpperInvariant(letter), out var old))

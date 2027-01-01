@@ -1,0 +1,28 @@
+<Window x:Class="CdWave.Player.SaveProgressWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:CdWave.Player"
+        Width="540" SizeToContent="Height" Icon="../Assets/aap.ico"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="#1E1E1E" Foreground="#DDDDDD" FontSize="13">
+    <Window.Resources>
+        <ResourceDictionary Source="Dialogs.xaml" />
+    </Window.Resources>
+    <StackPanel>
+        <StackPanel Margin="18,16,18,16">
+            <TextBlock x:Name="HeaderText" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="FolderText" Foreground="#999999" Margin="0,4,0,0" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" />
+            <TextBlock x:Name="TrackText" Margin="0,14,0,4" TextTrimming="CharacterEllipsis" />
+            <ProgressBar x:Name="TrackBar" Height="8" Maximum="1" Foreground="#2ECC71" Background="#333337" BorderThickness="0" />
+            <TextBlock x:Name="TotalText" Margin="0,10,0,4" Foreground="#BBBBBB" />
+            <ProgressBar x:Name="TotalBar" Height="8" Foreground="#E6EAEE" Background="#333337" BorderThickness="0" />
+            <TextBlock x:Name="ResultText" Margin="0,14,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+        </StackPanel>
+        <Border Background="#2D2D30">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="12,10">
+                <Button x:Name="OpenFolderButton" Style="{StaticResource DialogButton}" Content="{local:T save.openFolder}" Visibility="Collapsed" Click="OpenFolder_Click" />
+                <Button x:Name="CancelButton" Style="{StaticResource DialogButton}" Content="{local:T button.cancel}" Click="Cancel_Click" IsCancel="True" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</Window>

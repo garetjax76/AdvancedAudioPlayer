@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using CdWave.Core.Audio;
 using CdWave.Core.Cd;
 using CdWave.Core.Editing;
+using CdWave.Core.Localization;
 using CdWave.Player.Browser;
 using CdWave.Player.Playlists;
 using CdWave.Player.Shell;
@@ -29,7 +30,8 @@ public partial class MainWindow : Window
 
     private readonly string? startArgument;
     internal readonly AudioPlayer player = new();
-    private readonly CdLibrary cds = new();
+    internal readonly CdLibrary cds = new();
+    private readonly FolderChanges changes = new();
     private readonly AppSettings settings = AppSettings.Load();
     private readonly DispatcherTimer timer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
 
@@ -73,13 +75,17 @@ public partial class MainWindow : Window
 
         Browser.Cds = cds;
         Playlist.Cds = cds;
+        Browser.Changes = changes;
+        Playlist.Changes = changes;
+        changes.Renamed += (oldPath, newPath) => Dispatcher.InvokeAsync(() => FollowPathAsync(oldPath, newPath), DispatcherPriority.Background);
         ChannelsButton.IsChecked = settings.SeparateChannels;
         WaveView.SeparateChannels = settings.SeparateChannels;
         player.Muted = settings.Muted;
         VolumeSlider.Value = Math.Clamp(settings.Volume, 0, 100);
         UpdateVolumeDisplay();
         Playlist.Repeat = Enum.TryParse<RepeatMode>(settings.Repeat, out var repeat) ? repeat : RepeatMode.Off;
-        LoadSavedPlaylist();
+        Playlist.Items.CollectionChanged += (_, _) => Dispatcher.InvokeAsync(JoinPlaylist);
+        BuildLanguageMenu();
 
         Browser.AudioSelected += audio => Open(audio, null);
         Browser.AudioActivated += audio =>
@@ -90,9 +96,10 @@ public partial class MainWindow : Window
                 Open(audio, null);
         };
         Browser.AddToPlaylist += audio => Playlist.Add(audio);
-        Browser.RipRequested += drive => RipWindow.Start(this, cds, drive);
+        Browser.RipRequested += RipCd;
         Playlist.PlayRequested += item => _ = PlayPlaylistItemAsync(item);
         Playlist.RipRequested += () => _ = RipFirstCdAsync();
+        Playlist.ConvertRequested += chosen => _ = ConvertAsync(chosen);
 
         WaveView.SeekRequested += frame => player.SeekFrame(frame);
         player.Seeked += frame =>
@@ -122,14 +129,16 @@ public partial class MainWindow : Window
                     statusClear.Start();
             });
 
-        Loaded += (_, _) =>
+        Activated += (_, _) => Browser.RefreshUnwatched();
+        Loaded += async (_, _) =>
         {
+            await RestoreQueueAsync();
             OpenStartLocation();
             _ = CheckForUpdatesAsync(silent: true);
         };
         Closing += (_, e) =>
         {
-            e.Cancel = !ConfirmDiscard();
+            e.Cancel = !ConfirmClose();
             if (!e.Cancel)
                 RememberWindowSize(); // in Closed la finestra non c'è già più
         };
@@ -137,9 +146,11 @@ public partial class MainWindow : Window
         {
             timer.Stop();
             SaveState();
+            ForgetQueue();
             UnloadCurrent();
             player.Dispose();
             Browser.Dispose();
+            changes.Dispose();
             cds.Dispose();
         };
     }
@@ -157,7 +168,7 @@ public partial class MainWindow : Window
             settings.WindowMaximized = WindowState == WindowState.Maximized;
     }
 
-    /// <summary>Impostazioni e playlist su disco (alla chiusura e prima di installare un aggiornamento).</summary>
+    /// <summary>Impostazioni su disco (alla chiusura e prima di installare un aggiornamento).</summary>
     private void SaveState()
     {
         settings.LastFolder = Browser.CurrentFolder;
@@ -170,7 +181,6 @@ public partial class MainWindow : Window
         settings.Muted = player.Muted;
         settings.Repeat = Playlist.Repeat.ToString();
         settings.Save();
-        SavePlaylist();
     }
 
     // ================================================================ avvio, riga di comando, AutoPlay
@@ -201,11 +211,13 @@ public partial class MainWindow : Window
             OpenArgument(argument);
     }
 
-    private void OpenArgument(string argument)
+    internal void OpenArgument(string argument)
     {
         string path = argument.Trim().Trim('"');
         if (BrowserView.IsCdRoot(path))
             _ = PlayCdFromAutoPlayAsync(path[0]); // AutoPlay di un CD audio: tracce in playlist e via con la prima
+        else if (M3u.IsPlaylist(path))
+            _ = OpenPlaylistAsync(path);
         else
             Browser.OpenPath(path);
     }
@@ -220,20 +232,66 @@ public partial class MainWindow : Window
 
     // ================================================================ playlist
 
-    private void LoadSavedPlaylist()
+    /// <summary>Apre una playlist (doppio click in Esplora risorse, trascinata, File → Apri): prende il posto della coda e parte.</summary>
+    private async Task OpenPlaylistAsync(string path)
     {
+        List<PlaylistItem> items;
         try
         {
-            if (File.Exists(AppSettings.PlaylistPath))
-                Playlist.LoadFrom(AppSettings.PlaylistPath, replace: true);
+            items = await Task.Run(() => M3u.Load(path));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // playlist illeggibile: si parte vuoti
+            StatusText.Text = L.T("playlist.unreadable", ex.Message);
+            return;
+        }
+
+        if (!ConfirmDiscard())
+            return;
+        UnloadCurrent();
+        Playlist.Replace(items);
+        if ((items.FirstOrDefault(i => i.IsCd || File.Exists(i.FilePath)) ?? items.FirstOrDefault()) is { } first)
+            await PlayPlaylistItemAsync(first);
+    }
+
+    /// <summary>
+    /// La coda è cambiata mentre si ascolta un brano che non ne fa parte (aperto dall'albero): se ora c'è, prende il suo posto
+    /// e alla fine si passa al successivo. L'ascolto non si interrompe.
+    /// </summary>
+    private void JoinPlaylist()
+    {
+        if (loaded is not { } audio || (playlistItem is not null && Playlist.Items.Contains(playlistItem)))
+            return;
+        if (Playlist.Find(audio.Key) is { } item)
+        {
+            playlistItem = item;
+            Playlist.SetCurrent(item);
+        }
+        else if (Playlist.Items.Count == 0 && playlistItem is not null)
+        {
+            playlistItem.Number = 0; // coda svuotata: quella nuova si comincerà dall'inizio
         }
     }
 
-    private void SavePlaylist()
+    /// <summary>La coda lasciata da <see cref="KeepQueue"/>, una volta sola.</summary>
+    private async Task RestoreQueueAsync()
+    {
+        string path = AppSettings.PlaylistPath;
+        try
+        {
+            if (File.Exists(path))
+                Playlist.Insert(await Task.Run(() => M3u.Load(path)), 0);
+        }
+        catch (Exception)
+        {
+            // illeggibile: si parte vuoti
+        }
+
+        ForgetQueue();
+    }
+
+    /// <summary>Prima di riavviarsi per un aggiornamento: la coda si ritrova. Chiudendo il programma, invece, si svuota.</summary>
+    private void KeepQueue()
     {
         try
         {
@@ -242,6 +300,39 @@ public partial class MainWindow : Window
         }
         catch (Exception)
         {
+        }
+    }
+
+    private static void ForgetQueue()
+    {
+        try
+        {
+            File.Delete(AppSettings.PlaylistPath);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// <summary>Un file o una cartella ha cambiato nome o posto: coda e brano aperto lo seguono.</summary>
+    private async Task FollowPathAsync(string oldPath, string newPath)
+    {
+        bool Uses(string? path) => path is not null && PathChange.Apply(path, oldPath, newPath) is { } moved && AudioFiles.IsSupported(moved);
+        if (!Uses(loaded?.FilePath) && !Uses(savePath) && !Playlist.Items.Any(i => Uses(i.FilePath)))
+            return;
+        await Task.Delay(300); // chi salva rinominando rimette subito un file al posto di quello vecchio
+        if (!await Task.Run(() => PathChange.Happened(oldPath, newPath)))
+            return;
+
+        Playlist.MovePaths(oldPath, newPath);
+        if (savePath is not null)
+            savePath = PathChange.Apply(savePath, oldPath, newPath) ?? savePath;
+        if (loaded is { FilePath: { } file } audio && PathChange.Apply(file, oldPath, newPath) is { } now)
+        {
+            loaded = AudioRef.FromFile(now);
+            TitleText.ToolTip = now;
+            if (TitleText.Text == audio.Title)
+                TitleText.Text = loaded.Title;
         }
     }
 
@@ -254,7 +345,7 @@ public partial class MainWindow : Window
             if (drive?.Tracks.FirstOrDefault(t => t.Number == item.CdTrack) is { IsAudio: true } track)
                 audio = AudioRef.FromCd(drive, track);
             else
-                StatusText.Text = $"Traccia {item.CdTrack} non disponibile: c'è il CD giusto nell'unità {item.CdLetter}:?";
+                StatusText.Text = L.T("status.trackUnavailable", item.CdTrack, item.CdLetter);
         }
         else if (File.Exists(item.FilePath))
         {
@@ -262,7 +353,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            StatusText.Text = $"File non trovato: {item.FilePath}";
+            StatusText.Text = L.T("status.fileNotFound", item.FilePath);
         }
 
         if (audio is not null)
@@ -284,12 +375,54 @@ public partial class MainWindow : Window
         {
             if (await Browser.OpenCdAsync(letter) is { } drive)
             {
-                RipWindow.Start(this, cds, drive);
+                RipCd(drive);
                 return;
             }
         }
 
-        MessageBox.Show(this, "Nessun CD audio nel lettore.", AppInfo.Name, MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(this, L.T("cd.none"), AppInfo.Name, MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    /// <summary>Sceglie tracce, formato e cartella, poi salva.</summary>
+    internal void RipCd(CdDrive drive)
+    {
+        var window = SaveTracksWindow.ForCd(drive, settings.RipFormat);
+        window.Owner = this;
+        if (window.ShowDialog() != true)
+            return;
+        settings.RipFormat = window.Format.Label;
+        StartSaving(L.T("rip.progress"), SaveTracksWindow.CdTitle(drive), window);
+    }
+
+    /// <summary>Converte i brani della coda. La finestra li mostra tutti, con la spunta su <paramref name="chosen"/>.</summary>
+    private async Task ConvertAsync(IReadOnlyList<PlaylistItem> chosen)
+    {
+        var drives = new Dictionary<char, CdDrive?>();
+        foreach (char letter in Playlist.Items.Where(i => i.IsCd).Select(i => i.CdLetter!.Value).Distinct())
+            drives[letter] = await Task.Run(() => cds.GetDrive(letter));
+
+        var jobs = Playlist.Items.Select(item =>
+        {
+            var job = TrackJob.FromPlaylist(item, item.IsCd ? drives.GetValueOrDefault(item.CdLetter!.Value) : null);
+            job.IsChecked = chosen.Contains(item);
+            return job;
+        }).ToList();
+        var window = SaveTracksWindow.ForPlaylist(jobs, settings.ConvertFormat);
+        window.Owner = this;
+        if (window.ShowDialog() != true)
+            return;
+        settings.ConvertFormat = window.Format.Label;
+        StartSaving(L.T("convert.progress"), L.N("convert.to", window.Targets.Count, window.Format.Label), window);
+    }
+
+    private void StartSaving(string title, string header, SaveTracksWindow choice)
+    {
+        var folders = choice.Targets.Select(t => Path.GetDirectoryName(t.Path)!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        SaveProgressWindow.Start(this, title, header, cds, choice.Targets, choice.Format).Finished += async () =>
+        {
+            foreach (string folder in folders)
+                await Browser.RefreshFolderAsync(folder);
+        };
     }
 
     /// <summary>Tracce da precaricare: le prossime CD della playlist, poi le successive dello stesso disco.</summary>
@@ -350,7 +483,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             UnloadCurrent();
-            StatusText.Text = $"Impossibile aprire {audio.Title}: {ex.Message}";
+            StatusText.Text = L.T("status.cannotOpen", audio.Title, ex.Message);
         }
     }
 
@@ -405,7 +538,7 @@ public partial class MainWindow : Window
         Playlist.SetCurrent(null);
         savePath = null;
         saveFormat = null;
-        TitleText.Text = "Nessun brano";
+        TitleText.Text = L.T("main.noTrack");
         TitleText.ToolTip = null;
         TagsPanel.Visibility = Visibility.Collapsed;
         InfoText.Text = "";
@@ -419,10 +552,16 @@ public partial class MainWindow : Window
             return true;
 
         return MessageBox.Show(this,
-                   "Il brano ha modifiche non salvate, che andranno perse. Continuare?",
+                   L.T("main.discardQuestion"),
                    AppInfo.Name, MessageBoxButton.OKCancel, MessageBoxImage.Warning)
                == MessageBoxResult.OK;
     }
+
+    /// <summary>Chiudere la finestra perderebbe le modifiche al brano, o interromperebbe un salvataggio di gruppo?</summary>
+    private bool ConfirmClose() =>
+        ConfirmDiscard()
+        && (!OwnedWindows.OfType<SaveProgressWindow>().Any(w => w.IsRunning)
+            || MessageBox.Show(this, L.T("save.stopQuestion"), AppInfo.Name, MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK);
 
     // ---------------------------------------------------------------- intestazione: titolo, artista, album
 
@@ -440,7 +579,7 @@ public partial class MainWindow : Window
     private void ShowHeader(AudioRef audio, MusicTags? tags, string? format = null)
     {
         TitleText.Text = tags?.Title ?? audio.Title;
-        TitleText.ToolTip = audio.IsCd ? $"CD audio · unità {audio.Drive!.Letter}: · traccia {audio.Track!.Number}" : audio.FilePath;
+        TitleText.ToolTip = audio.IsCd ? $"{L.T("cd.audioDrive", audio.Drive!.Letter)} · {L.T("cd.track", audio.Track!.Number)}" : audio.FilePath;
         ArtistText.Text = tags?.Artist ?? tags?.AlbumArtist ?? "";
         AlbumText.Text = tags?.Album is { } album ? album + (tags.Year is { } year ? $" ({year})" : "") : "";
         TrackText.Text = tags?.TrackNumber ?? "";
@@ -455,8 +594,8 @@ public partial class MainWindow : Window
         if (source is null)
             return;
         // Niente percorso (è nel tooltip del titolo): solo i dati tecnici; per i CD anche unità e traccia.
-        string cd = audio.IsCd ? $"CD {audio.Drive!.Letter}: · traccia {audio.Track!.Number}  ·  " : "";
-        InfoText.Text = $"{cd}{source.SampleRate / 1000.0:0.#} kHz  ·  {(source.Channels == 1 ? "mono" : source.Channels == 2 ? "stereo" : $"{source.Channels} ch")}  ·  {FormatFrames(source.FrameCount, source.SampleRate)}";
+        string cd = audio.IsCd ? $"CD {audio.Drive!.Letter}: · {L.T("cd.track", audio.Track!.Number)}  ·  " : "";
+        InfoText.Text = $"{cd}{source.SampleRate / 1000.0:0.#} kHz  ·  {(source.Channels == 1 ? L.T("main.mono") : source.Channels == 2 ? L.T("main.stereo") : $"{source.Channels} ch")}  ·  {FormatFrames(source.FrameCount, source.SampleRate)}";
     }
     // ================================================================ riproduzione
 
@@ -635,14 +774,14 @@ public partial class MainWindow : Window
         PlayButton.Opacity = player.IsPlaying ? 1 : 0.75;
         PauseButton.Opacity = player.IsPlaying ? 0.75 : 1;
 
-        string cdMemory = cds.CompleteCount > 0 ? $" · {cds.CompleteCount} tracce CD in memoria" : "";
+        string cdMemory = cds.CompleteCount > 0 ? " · " + L.N("load.cdTracks", cds.CompleteCount) : "";
         LoadText.Text = source switch
         {
-            { Error: { } error } => $"Errore di lettura: {error.Message}",
-            CdAudioSource { IsFullyLoaded: true } cd => (cd.Cache.FailedChunks > 0 ? $"CD letto · {cd.Cache.FailedChunks} blocchi illeggibili" : "CD: traccia in memoria") + cdMemory,
-            CdAudioSource cd => $"Lettura CD {cd.LoadProgress:P0}" + (buffering ? " · buffering…" : "") + cdMemory,
-            DecodingAudioSource { WasTruncated: true } => "Attenzione: il file è più lungo della durata dichiarata, la parte finale manca",
-            { IsFullyLoaded: false } s => $"Decodifica {s.LoadProgress:P0}",
+            { Error: { } error } => L.T("load.error", error.Message),
+            CdAudioSource { IsFullyLoaded: true } cd => (cd.Cache.FailedChunks > 0 ? L.N("load.cdBadBlocks", cd.Cache.FailedChunks) : L.T("load.cdDone")) + cdMemory,
+            CdAudioSource cd => L.T("load.cdReading", cd.LoadProgress) + (buffering ? " · " + L.T("load.buffering") : "") + cdMemory,
+            DecodingAudioSource { WasTruncated: true } => L.T("load.truncated"),
+            { IsFullyLoaded: false } s => L.T("load.decoding", s.LoadProgress),
             _ => cdMemory.TrimStart(' ', '·'),
         };
 
@@ -713,8 +852,7 @@ public partial class MainWindow : Window
 
         if (!tl.IsCompatible(clip))
         {
-            StatusText.Text = $"Formato diverso: appunti {clip.SampleRate} Hz / {clip.Channels} ch, " +
-                              $"brano {tl.SampleRate} Hz / {tl.Channels} ch";
+            StatusText.Text = L.T("status.differentFormat", clip.SampleRate, clip.Channels, tl.SampleRate, tl.Channels);
             return;
         }
 
@@ -804,10 +942,10 @@ public partial class MainWindow : Window
     {
         bool hasSelection = timeline is not null && WaveView.HasSelection;
         var menu = new ContextMenu { PlacementTarget = EditButton, Placement = PlacementMode.Bottom };
-        menu.Items.Add(EditItem("Taglia", "", "Ctrl+X", hasSelection, () => _ = CopyAsync(cut: true)));
-        menu.Items.Add(EditItem("Copia", "", "Ctrl+C", hasSelection, () => _ = CopyAsync(cut: false)));
-        menu.Items.Add(EditItem("Incolla", "", "Ctrl+V", timeline is not null && clipboard is not null, Paste));
-        menu.Items.Add(EditItem("Elimina", "", "Canc", hasSelection, DeleteSelection));
+        menu.Items.Add(EditItem(L.T("edit.cut"), "", "Ctrl+X", hasSelection, () => _ = CopyAsync(cut: true)));
+        menu.Items.Add(EditItem(L.T("edit.copy"), "", "Ctrl+C", hasSelection, () => _ = CopyAsync(cut: false)));
+        menu.Items.Add(EditItem(L.T("edit.paste"), "", "Ctrl+V", timeline is not null && clipboard is not null, Paste));
+        menu.Items.Add(EditItem(L.T("edit.delete"), "", L.T("key.delete"), hasSelection, DeleteSelection));
         menu.IsOpen = true;
     }
 
@@ -837,32 +975,38 @@ public partial class MainWindow : Window
         {
             var formats = AudioSaver.AvailableFormats;
             var preferred = format ?? AudioSaver.DefaultFor(audio.IsCd ? null : Path.GetExtension(audio.FilePath), audio.IsCd);
-            string baseName = path is not null
-                ? Path.GetFileNameWithoutExtension(path)
-                : (audio.IsCd ? CdRipper.FileNameFor(audio.Drive!, audio.Track!)[..^4] : Path.GetFileNameWithoutExtension(audio.FilePath!)) + " (modificato)";
-
+            string original = audio.IsCd
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), TrackNames.ForCdTrack(audio.Drive!, audio.Track!))
+                : audio.FilePath!;
             var dialog = new SaveFileDialog
             {
-                Title = "Salva con nome",
+                Title = L.T("save.asTitle"),
                 Filter = string.Join("|", formats.Select(f => f.Filter)),
                 FilterIndex = Math.Max(0, formats.ToList().IndexOf(preferred)) + 1,
-                FileName = baseName,
                 DefaultExt = preferred.Extension,
                 AddExtension = true,
-                OverwritePrompt = true,
-                InitialDirectory = path is not null ? Path.GetDirectoryName(path) ?? ""
-                    : !audio.IsCd ? Path.GetDirectoryName(audio.FilePath) ?? ""
-                    : Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+                OverwritePrompt = false, // lo chiediamo noi: si può anche aggiungere un numero
             };
-            if (dialog.ShowDialog(this) != true)
-                return;
+            path ??= audio.IsCd ? original + preferred.Extension : original; // stesso nome e stessa cartella dell'originale
+            var choice = ExistingFileChoice.Cancel;
+            while (choice == ExistingFileChoice.Cancel)
+            {
+                dialog.InitialDirectory = Path.GetDirectoryName(path) ?? "";
+                dialog.FileName = Path.GetFileNameWithoutExtension(path);
+                if (dialog.ShowDialog(this) != true)
+                    return;
 
-            format = formats[Math.Clamp(dialog.FilterIndex - 1, 0, formats.Count - 1)];
-            path = dialog.FileName;
-            if (AudioSaver.ForExtension(Path.GetExtension(path), format) is { } typed)
-                format = typed;
-            else
-                path = Path.ChangeExtension(path, format.Extension);
+                format = formats[Math.Clamp(dialog.FilterIndex - 1, 0, formats.Count - 1)];
+                path = dialog.FileName;
+                if (AudioSaver.ForExtension(Path.GetExtension(path), format) is { } typed)
+                    format = typed;
+                else
+                    path += format.Extension; // "Brano 2.5" non ha estensione: il punto fa parte del nome
+                choice = File.Exists(path) ? ExistingFilesWindow.Ask(this, [path]) : ExistingFileChoice.Overwrite;
+            }
+
+            if (choice == ExistingFileChoice.Number)
+                path = TrackNames.Numbered(path, File.Exists);
         }
 
         var layout = tl.Layout;
@@ -872,13 +1016,19 @@ public partial class MainWindow : Window
             if (!layout.IsRangeLoaded(0, layout.Length))
                 await layout.WaitUntilLoadedAsync(0, layout.Length, cts.Token);
 
+            while (source is { IsFullyLoaded: false })
+                await Task.Delay(20, cts.Token); // il file di partenza torna libero: può essere quello da sovrascrivere
+
             string target = path;
-            var chosen = format;
-            await Task.Run(() => AudioSaver.Save(layout, tl.SampleRate, tl.Channels, target, chosen, cts.Token));
+            var chosen = format!;
+            Action<string>? writeTags = !audio.IsCd ? temp => ShellInfo.CopyMusicTags(audio.FilePath!, temp)
+                : MusicTags.FromCdText(audio.Drive!, audio.Track!) is { } tags ? temp => ShellInfo.SetMusicTags(temp, tags)
+                : null;
+            await Task.Run(() => AudioSaver.Save(layout, tl.SampleRate, tl.Channels, target, chosen, writeTags, cts.Token));
             tl.MarkSaved(layout);
             savePath = path;
             saveFormat = format;
-            StatusText.Text = $"Salvato: {Path.GetFileName(path)}";
+            StatusText.Text = L.T("status.saved", Path.GetFileName(path));
             if (Path.GetDirectoryName(path) is { } folder)
                 _ = Browser.RefreshFolderAsync(folder);
         }
@@ -887,7 +1037,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Salvataggio non riuscito: {ex.Message}";
+            StatusText.Text = L.T("status.saveFailed", ex.Message);
         }
         finally
         {
@@ -937,16 +1087,16 @@ public partial class MainWindow : Window
             return;
         bool silent = player.Muted || VolumeSlider.Value == 0;
         MuteButton.Content = silent ? "" : "";
-        VolumeText.Text = player.Muted ? "muto" : $"{VolumeSlider.Value:0}%";
+        VolumeText.Text = player.Muted ? L.T("main.muted") : $"{VolumeSlider.Value:0}%";
     }
 
     // ================================================================ eventi: barra degli strumenti e menu
 
     private void OpenFile_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "Apri file audio", Filter = AudioFiles.DialogFilter };
+        var dialog = new OpenFileDialog { Title = L.T("main.openTitle"), Filter = AudioFiles.DialogFilter };
         if (dialog.ShowDialog(this) == true)
-            Browser.OpenPath(dialog.FileName);
+            OpenArgument(dialog.FileName);
     }
 
     private void Save_Click(object sender, RoutedEventArgs e) => _ = SaveAsync(chooseFile: false);
@@ -1088,6 +1238,8 @@ public partial class MainWindow : Window
 
     private void PlaylistSave_Click(object sender, RoutedEventArgs e) => Playlist.SaveDialog();
 
+    private void PlaylistConvert_Click(object sender, RoutedEventArgs e) => Playlist.RequestConversion();
+
     private void PlaylistClear_Click(object sender, RoutedEventArgs e) => Playlist.ClearAll();
 
     private void RepeatOff_Click(object sender, RoutedEventArgs e) => Playlist.Repeat = RepeatMode.Off;
@@ -1101,10 +1253,66 @@ public partial class MainWindow : Window
 
     private void About_Click(object sender, RoutedEventArgs e) =>
         MessageBox.Show(this,
-            $"{AppInfo.Name}\nVersione {AppUpdater.CurrentVersion}" +
-            (AppUpdater.IsInstalled ? "" : " (non installata: gli aggiornamenti automatici funzionano solo con AdvancedAudioPlayer-win-Setup.exe)") +
-            $"\n\nPlayer ed editor audio che legge anche i CD audio.\n{AppUpdater.RepositoryUrl}\n\nAudio: NAudio (licenza MIT).",
-            "Informazioni su AAP", MessageBoxButton.OK, MessageBoxImage.Information);
+            $"{AppInfo.Name}\n{L.T("about.version", AppUpdater.CurrentVersion)}" +
+            (AppUpdater.IsInstalled ? "" : $" ({L.T("about.notInstalled")})") +
+            $"\n\n{L.T("app.description")}\n{AppUpdater.RepositoryUrl}\n\n{L.T("about.credits")}",
+            L.T("about.title"), MessageBoxButton.OK, MessageBoxImage.Information);
+
+    // ---------------------------------------------------------------- lingua
+
+    /// <summary>Strumenti → Lingua: quella di Windows, poi tutte quelle che hanno un file in languages/.</summary>
+    private void BuildLanguageMenu()
+    {
+        AddLanguage(L.T("menu.languageAuto"), null);
+        LanguageMenu.Items.Add(new Separator());
+        foreach (var language in L.Available)
+            AddLanguage(language.Name, language.Code);
+
+        void AddLanguage(string name, string? code)
+        {
+            var item = new MenuItem { Header = name, IsCheckable = true, IsChecked = settings.Language == code };
+            item.Click += (_, _) =>
+            {
+                item.IsChecked = settings.Language == code; // il segno si sposta con la finestra nuova
+                ChangeLanguage(code);
+            };
+            LanguageMenu.Items.Add(item);
+        }
+    }
+
+    /// <summary>Riapre la finestra nella nuova lingua, allo stesso posto, con la stessa coda e lo stesso file aperto.</summary>
+    internal void ChangeLanguage(string? code)
+    {
+        if (settings.Language == code || !ConfirmClose())
+            return;
+
+        foreach (var saving in OwnedWindows.OfType<SaveProgressWindow>().ToList())
+            saving.Close(); // si interrompe: lo ha appena confermato
+        settings.Language = code;
+        RememberWindowSize();
+        SaveState();
+        L.Use(code);
+
+        var items = Playlist.Items.ToList();
+        var audio = loaded is { IsCd: false } file ? file : null; // un CD va riletto: si riapre dalla coda
+        var item = playlistItem;
+        long frame = player.PlayFrame;
+        bool playing = player.IsPlaying;
+        UnloadCurrent();
+        Playlist.Items.Clear();
+
+        var next = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = RestoreBounds.Left, Top = RestoreBounds.Top };
+        Application.Current.MainWindow = next;
+        next.Playlist.Replace(items);
+        next.Show();
+        Close();
+        if (audio is null)
+            return;
+        next.Load(audio, item is not null && items.Contains(item) ? item : null);
+        next.player.SeekFrame(frame);
+        if (!playing)
+            next.Pause();
+    }
 
     private void ReleaseNotes_Click(object sender, RoutedEventArgs e) => new ReleaseNotesWindow { Owner = this }.ShowDialog();
 
@@ -1126,10 +1334,8 @@ public partial class MainWindow : Window
         if (!AppUpdater.IsInstalled)
         {
             if (!silent)
-                MessageBox.Show(this,
-                    $"Questa copia di AAP non è stata installata con AdvancedAudioPlayer-win-Setup.exe, quindi non si aggiorna da sola.\n\n" +
-                    $"Per gli aggiornamenti automatici scarica e avvia AdvancedAudioPlayer-win-Setup.exe dalla pagina delle release:\n{AppUpdater.RepositoryUrl}/releases",
-                    "Aggiornamenti", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, L.T("update.notInstalled", AppUpdater.RepositoryUrl + "/releases"),
+                    L.T("update.title"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -1141,25 +1347,25 @@ public partial class MainWindow : Window
             {
                 UpdateButton.Visibility = Visibility.Collapsed;
                 if (!silent)
-                    StatusText.Text = $"AAP è aggiornato (versione {AppUpdater.CurrentVersion}).";
+                    StatusText.Text = L.T("update.upToDate", AppUpdater.CurrentVersion);
                 return;
             }
 
             string version = update.TargetFullRelease.Version.ToString();
-            UpdateText.Text = $"Aggiorna a {version}";
-            UpdateButton.ToolTip = $"È disponibile AAP {version} (in uso: {AppUpdater.CurrentVersion}). Click per scaricarlo e riavviare.";
+            UpdateText.Text = L.T("update.button", version);
+            UpdateButton.ToolTip = L.T("update.tip", version, AppUpdater.CurrentVersion);
             UpdateButton.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
         {
             if (!silent)
-                StatusText.Text = $"Controllo aggiornamenti non riuscito: {ex.Message}";
+                StatusText.Text = L.T("update.checkFailed", ex.Message);
         }
     }
 
     private async void UpdateButton_Click(object sender, RoutedEventArgs e)
     {
-        if (pendingUpdate is not { } update || updating || !ConfirmDiscard())
+        if (pendingUpdate is not { } update || updating || !ConfirmClose())
             return;
 
         updating = true;
@@ -1168,20 +1374,22 @@ public partial class MainWindow : Window
         {
             await AppUpdater.DownloadAsync(update, percent => Dispatcher.InvokeAsync(() =>
             {
-                UpdateText.Text = $"Scarico… {percent}%";
+                UpdateText.Text = L.T("update.downloading", percent);
             }));
 
             RememberWindowSize();
             SaveState();
+            KeepQueue();
             Pause();
             AppUpdater.ApplyAndRestart(update); // chiude il programma e lo riapre aggiornato
         }
         catch (Exception ex)
         {
+            ForgetQueue();
             updating = false;
             UpdateButton.IsEnabled = true;
-            UpdateText.Text = $"Aggiorna a {update.TargetFullRelease.Version}";
-            StatusText.Text = $"Aggiornamento non riuscito: {ex.Message}";
+            UpdateText.Text = L.T("update.button", update.TargetFullRelease.Version);
+            StatusText.Text = L.T("update.failed", ex.Message);
         }
     }
 
@@ -1200,7 +1408,7 @@ public partial class MainWindow : Window
         if (e.Handled || Browser.IsDragSource)
             return;
         if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths)
-            Browser.OpenPath(paths[0]);
+            OpenArgument(paths[0]);
     }
 
     /// <summary>"&lt;" e "&gt;" come su YouTube (il carattere, non il tasto: funziona con ogni layout di tastiera).</summary>
