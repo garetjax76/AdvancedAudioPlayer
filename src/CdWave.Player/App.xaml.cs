@@ -12,6 +12,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
         string? argument = e.Args.FirstOrDefault();
+        L.ReadFolder(AppSettings.LanguagesFolder);
         L.Use(AppSettings.Load().Language); // prima di qualsiasi finestra
 
         // Per sviluppo/prove: AAP_MULTI_INSTANCE=1 apre una copia indipendente, senza disturbare quella già aperta.

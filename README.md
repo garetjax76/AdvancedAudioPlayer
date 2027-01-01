@@ -14,7 +14,7 @@ C# / .NET 10 / WPF, solo Windows.
 - Forma d'onda con montaggio non distruttivo: dividi, unisci, sposta e accorcia le clip, taglia/copia/incolla, annulla/ripeti
 - Velocità 0.25x–2x senza cambiare intonazione, ripetizione A-B
 - Salvataggio e conversione di gruppo in WAV, AIFF, FLAC, MP3, M4A (AAC), WMA
-- In italiano e in inglese; per altre lingue basta un file di testi ([languages/README.md](languages/README.md))
+- In italiano e in inglese; per altre lingue basta un file di testi in una cartella, da **Strumenti → Lingua** ([languages/README.md](languages/README.md))
 - Integrazione con Windows: AutoPlay dei CD audio, "Apri con", istanza singola
 
 ## Installazione
@@ -45,7 +45,7 @@ dotnet run --project tools/CdProbe -- E
 | `src/CdWave.Core/Cd/CdTrackCache.cs` | Legge in background tutta la traccia a blocchi da 27 settori, partendo dal punto di seek; si può sospendere e riprendere. |
 | `src/CdWave.Core/Audio/` | Sorgenti audio ad accesso casuale: file decodificato in background a blocchi da 4 MB (`DecodingAudioSource`), traccia CD (`CdAudioSource`), audio in memoria per gli appunti (`MemoryAudioSource`), silenzio. |
 | `src/CdWave.Core/Editing/` | Montaggio non distruttivo a clip: `Clip`, `TimelineLayout` (versione immutabile: dividi, unisci, sposta/accorcia le clip, sposta il punto di divisione, taglia/incolla), `EditTimeline` (annulla/ripeti), `TimelineWaveStream` (riproduzione con ripetizione A-B esatta al campione). |
-| `src/CdWave.Core/Localization/L.cs`, `languages/` | I testi del programma, un file JSON per lingua: `L.T("chiave")` nel codice, `{local:T chiave}` nelle finestre, `L.N` per i plurali. |
+| `src/CdWave.Core/Localization/`, `languages/` | I testi del programma, un file JSON per lingua, inclusi o letti dalla cartella dell'utente (`LanguageFiles`): `L.T("chiave")` nel codice, `{local:T chiave}` nelle finestre, `L.N` per i plurali. |
 | `src/CdWave.Core/Playback/` | `TimeStretchSampleProvider`: velocità variabile con intonazione invariata (WSOLA). |
 | `src/CdWave.Core/Peaks/` | `PeakData`: min/max per blocco, riempibile in qualsiasi ordine mentre i dati arrivano. |
 | `src/CdWave.Player/Browser/` | Albero in stile Esplora risorse (Accesso rapido, Questo PC, CD) con i file audio e le tracce CD come foglie, barra degli indirizzi, menu del tasto destro, trascinamento. Segue le modifiche fatte fuori dal programma senza chiudere rami né perdere la selezione. |

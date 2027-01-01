@@ -1261,16 +1261,38 @@ public partial class MainWindow : Window
     // ---------------------------------------------------------------- lingua
 
     /// <summary>Strumenti → Lingua: quella di Windows, poi tutte quelle che hanno un file in languages/.</summary>
+    /// <summary>Le lingue del programma e quelle della cartella, rilette ogni volta che il menu si apre: chi traduce vede subito il suo file.</summary>
     private void BuildLanguageMenu()
     {
+        int old = LanguageMenu.Items.Count; // le voci vecchie si tolgono alla fine: un menu che resta vuoto si chiude
         AddLanguage(L.T("menu.languageAuto"), null);
         LanguageMenu.Items.Add(new Separator());
         foreach (var language in L.Available)
             AddLanguage(language.Name, language.Code);
 
+        LanguageMenu.Items.Add(new Separator());
+        foreach (var problem in L.Problems)
+        {
+            string file = Path.GetFileName(problem.File);
+            string text = problem.Line > 0 ? L.T("language.badLine", file, problem.Line)
+                : problem.Keys.Count > 0 ? L.N("language.toFix", problem.Keys.Count, file)
+                : L.T("language.badName", file);
+            var item = new MenuItem { Header = text.Replace("_", "__") };
+            if (problem.Keys.Count > 0)
+                item.ToolTip = string.Join('\n', problem.Keys.Take(20)) + (problem.Keys.Count > 20 ? "\n…" : "");
+            item.Click += (_, _) => ShellActions.ShowInExplorer(problem.File);
+            LanguageMenu.Items.Add(item);
+        }
+
+        var folder = new MenuItem { Header = L.T("menu.languageFolder") };
+        folder.Click += (_, _) => OpenLanguagesFolder();
+        LanguageMenu.Items.Add(folder);
+        for (; old > 0; old--)
+            LanguageMenu.Items.RemoveAt(0);
+
         void AddLanguage(string name, string? code)
         {
-            var item = new MenuItem { Header = name, IsCheckable = true, IsChecked = settings.Language == code };
+            var item = new MenuItem { Header = name.Replace("_", "__"), IsCheckable = true, IsChecked = settings.Language == code };
             item.Click += (_, _) =>
             {
                 item.IsChecked = settings.Language == code; // il segno si sposta con la finestra nuova
@@ -1280,10 +1302,44 @@ public partial class MainWindow : Window
         }
     }
 
+    private void LanguageMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        L.ReadFolder(AppSettings.LanguagesFolder);
+        BuildLanguageMenu();
+    }
+
+    /// <summary>Apre la cartella delle lingue, con dentro il modello da tradurre: i testi inglesi di questa versione.</summary>
+    private void OpenLanguagesFolder()
+    {
+        try
+        {
+            ShellActions.ShowInExplorer(WriteLanguageTemplate());
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = ex.Message;
+        }
+    }
+
+    internal static string WriteLanguageTemplate()
+    {
+        Directory.CreateDirectory(AppSettings.LanguagesFolder);
+        string path = Path.Combine(AppSettings.LanguagesFolder, "_template.json");
+        File.WriteAllText(path, $"""
+            // Save a copy of this file as fr.json, de.json, pt-BR.json... and translate the texts on the right.
+            // AAP reads it every time you open Tools > Language.
+            // Guide: {AppUpdater.RepositoryUrl}/blob/main/languages/README.md
+            {LanguageFiles.Template}
+            """);
+        return path;
+    }
+
     /// <summary>Riapre la finestra nella nuova lingua, allo stesso posto, con la stessa coda e lo stesso file aperto.</summary>
     internal void ChangeLanguage(string? code)
     {
-        if (settings.Language == code || !ConfirmClose())
+        if (settings.Language == code && !L.WouldChange(code))
+            return;
+        if (!ConfirmClose())
             return;
 
         foreach (var saving in OwnedWindows.OfType<SaveProgressWindow>().ToList())

@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Reflection;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace CdWave.Core.Localization;
@@ -12,27 +10,38 @@ namespace CdWave.Core.Localization;
 public sealed record Language(string Code, string Name, IReadOnlyDictionary<string, string> Texts);
 
 /// <summary>
-/// I testi del programma, nella lingua scelta. Stanno tutti nei file languages/*.json, uno per lingua, inclusi alla compilazione:
-/// per aggiungere una lingua basta un file nuovo (vedi languages/README.md), che compare da solo nel menu.
+/// I testi del programma, nella lingua scelta. Stanno tutti in file .json, uno per lingua: quelli di languages/ sono inclusi alla
+/// compilazione, altri si leggono mentre il programma gira da una cartella dell'utente (vedi languages/README.md e LanguageFiles).
 /// Un testo che manca si prende dall'inglese, poi dall'italiano.
 /// </summary>
 public static partial class L
 {
-    private const string Prefix = "languages/";
-    private const string Suffix = ".json";
-
-    private static readonly Lazy<IReadOnlyList<Language>> All = new(LoadAll);
+    private static (IReadOnlyList<Language> Languages, IReadOnlyList<LanguageProblem> Problems) all = LanguageFiles.Load(null);
     private static Language? current;
 
     /// <summary>Le lingue disponibili, in ordine alfabetico di nome.</summary>
-    public static IReadOnlyList<Language> Available => All.Value;
+    public static IReadOnlyList<Language> Available => all.Languages;
+
+    /// <summary>Cosa non va nei file della cartella delle lingue.</summary>
+    public static IReadOnlyList<LanguageProblem> Problems => all.Problems;
 
     /// <summary>La lingua in uso: se nessuno l'ha scelta, quella di Windows.</summary>
     public static Language Current => current ??= Match(CultureInfo.CurrentUICulture);
 
     /// <summary>Sceglie la lingua; null (o un codice sconosciuto) = quella di Windows.</summary>
-    public static void Use(string? code) =>
-        current = Available.FirstOrDefault(l => l.Code.Equals(code, StringComparison.OrdinalIgnoreCase)) ?? Match(CultureInfo.CurrentUICulture);
+    public static void Use(string? code) => current = Choose(code);
+
+    /// <summary>
+    /// Rilegge i file della cartella delle lingue (può non esserci). I testi in uso cambiano solo con <see cref="Use"/>.
+    /// </summary>
+    public static void ReadFolder(string folder) => all = LanguageFiles.Load(folder);
+
+    /// <summary>Scegliere questa lingua cambierebbe qualche testo? Anche la stessa, se il suo file è stato modificato.</summary>
+    public static bool WouldChange(string? code)
+    {
+        var next = Choose(code);
+        return next.Code != Current.Code || next.Texts.Count != Current.Texts.Count || next.Texts.Except(Current.Texts).Any();
+    }
 
     /// <summary>La lingua più vicina: "pt-BR", poi "pt", altrimenti l'inglese.</summary>
     public static Language Match(CultureInfo culture)
@@ -86,26 +95,13 @@ public static partial class L
     /// <summary>I segnaposto di un testo ("{0}", "{1:P0}"…): devono essere gli stessi in tutte le lingue.</summary>
     public static IEnumerable<string> Placeholders(string text) => PlaceholderPattern().Matches(text).Select(m => m.Value).Distinct().Order();
 
+    private static Language Choose(string? code) =>
+        Available.FirstOrDefault(l => l.Code.Equals(code, StringComparison.OrdinalIgnoreCase)) ?? Match(CultureInfo.CurrentUICulture);
+
     private static Language? ByCode(string code) => Available.FirstOrDefault(l => l.Code == code);
 
     private static string? Find(string key) =>
         Current.Texts.GetValueOrDefault(key) ?? ByCode("en")?.Texts.GetValueOrDefault(key) ?? ByCode("it")?.Texts.GetValueOrDefault(key);
-
-    private static IReadOnlyList<Language> LoadAll()
-    {
-        var assembly = Assembly.GetExecutingAssembly();
-        var options = new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-        var result = new List<Language>();
-        foreach (string name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal)))
-        {
-            using var stream = assembly.GetManifestResourceStream(name)!;
-            var texts = JsonSerializer.Deserialize<Dictionary<string, string>>(stream, options)!;
-            string code = name[Prefix.Length..^Suffix.Length];
-            result.Add(new Language(code, texts.GetValueOrDefault("language.name", code), texts));
-        }
-
-        return result.OrderBy(l => l.Name, StringComparer.CurrentCulture).ToList();
-    }
 
     [GeneratedRegex(@"\{\d+(:[^}]*)?\}")]
     private static partial Regex PlaceholderPattern();

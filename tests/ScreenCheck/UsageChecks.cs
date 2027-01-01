@@ -4,6 +4,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -52,6 +55,7 @@ internal sealed class UsageChecks(MainWindow window, string? photos)
                      ("Conversione di gruppo", Convert),
                      ("Rip di un CD", Rip),
                      ("Cambio di lingua", Language),
+                     ("Lingua da un file", LanguageFile),
                      ("Coda alla chiusura", ClosingForgetsQueue),
                  })
         {
@@ -270,6 +274,51 @@ internal sealed class UsageChecks(MainWindow window, string? photos)
         var choice = await Dialog<SaveTracksWindow>();
         Photo(choice, "converti-inglese");
         choice.Close();
+    }
+
+    private async Task LanguageFile()
+    {
+        string template = MainWindow.WriteLanguageTemplate();
+        string french = Path.Combine(AppSettings.LanguagesFolder, "fr.json");
+        string Translate(string file) => File.ReadAllText(template).Replace("\"English\"", "\"Français\"").Replace("\"_File\"", $"\"{file}\"");
+        File.WriteAllText(french, Translate("_Fichier"));
+        File.WriteAllText(Path.Combine(AppSettings.LanguagesFolder, "de.json"), "{\n  \"menu.file\": \"_Datei\n}");
+
+        var items = await OpenLanguageMenu();
+        Report("Una lingua nuova compare senza riavviare", items.Contains("Français") && items.Any(i => i.StartsWith("de.json") && i.Contains('2')), string.Join(" | ", items));
+
+        foreach (string file in new[] { "_Fichier", "_Dossier" }) // la seconda volta: stessa lingua, file corretto
+        {
+            File.WriteAllText(french, Translate(file));
+            await OpenLanguageMenu();
+            var old = window;
+            var item = window.LanguageMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Français"));
+            ((IInvokeProvider)UIElementAutomationPeer.CreatePeerForElement(item).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Until(() => Application.Current.MainWindow != old && Application.Current.MainWindow is MainWindow { IsLoaded: true });
+            window = (MainWindow)Application.Current.MainWindow;
+            window.player.Muted = true;
+            await Task.Delay(500);
+            string? shown = ((MenuItem)((Menu)((MenuItem)window.LanguageMenu.Parent).Parent).Items[0]).Header as string;
+            Report(file == "_Fichier" ? "La lingua del file si usa" : "Un file corretto si rilegge scegliendolo di nuovo", shown == file, $"primo menu: {shown}");
+        }
+
+        Photo(window, "francese");
+        window.ChangeLanguage("it");
+        window = (MainWindow)Application.Current.MainWindow;
+        window.player.Muted = true;
+        await Task.Delay(500);
+    }
+
+    /// <summary>Apre Strumenti → Lingua come con il mouse e legge le voci.</summary>
+    private async Task<string[]> OpenLanguageMenu()
+    {
+        window.Activate();
+        var language = window.LanguageMenu;
+        ((MenuItem)language.Parent).IsSubmenuOpen = true;
+        await Task.Delay(300);
+        language.IsSubmenuOpen = true;
+        await Task.Delay(300);
+        return language.Items.OfType<MenuItem>().Select(i => i.Header.ToString()!).ToArray();
     }
 
     private async Task ClosingForgetsQueue()

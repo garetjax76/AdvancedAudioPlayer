@@ -57,6 +57,9 @@ public sealed class AppSettings
     /// </summary>
     public static string PlaylistPath => Path.Combine(Folder, AppInfo.ShortName, "playlist.m3u8");
 
+    /// <summary>Le lingue aggiunte o corrette dall'utente: fuori dalla cartella del programma, così restano dopo un aggiornamento.</summary>
+    public static string LanguagesFolder => Path.Combine(Folder, AppInfo.ShortName, "languages");
+
     public static AppSettings Load()
     {
         foreach (string path in new[] { FilePath, LegacyFilePath })

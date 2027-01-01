@@ -173,7 +173,7 @@
             </MenuItem>
             <MenuItem Header="{local:T menu.tools}" Style="{StaticResource TopMenuItem}">
                 <MenuItem Header="{local:T menu.tools.windows}" Click="WindowsIntegration_Click" />
-                <MenuItem x:Name="LanguageMenu" Header="{local:T menu.tools.language}" />
+                <MenuItem x:Name="LanguageMenu" Header="{local:T menu.tools.language}" SubmenuOpened="LanguageMenu_Opened" />
             </MenuItem>
             <MenuItem Header="{local:T menu.help}" Style="{StaticResource TopMenuItem}">
                 <MenuItem Header="{local:T menu.help.news}" Click="ReleaseNotes_Click" />
